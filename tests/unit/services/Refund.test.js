@@ -63,6 +63,7 @@ describe("requestRefund", () => {
     { iccids: [123] },
     { iccids: [" "] },
     { reason: "" },
+    { reason: "NONEXISTENT" },
     { reason: "OTHERS", notes: " " },
     { notes: "a".repeat(256) },
   ])("rejects invalid input %j before dispatch", async (invalid) => {
@@ -70,6 +71,31 @@ describe("requestRefund", () => {
       service.requestRefund({ ...params, ...invalid }),
     ).rejects.toThrow(AiraloException);
     expect(http.request).not.toHaveBeenCalled();
+  });
+
+  test("only accepts 202 with a refund ID on the documented host", async () => {
+    const sdk = await new Airalo(credentials).initialize();
+    const send = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(Response.json(accepted, { status: 202 }))
+      .mockResolvedValueOnce(Response.json(accepted))
+      .mockResolvedValueOnce(Response.json({ data: {} }, { status: 202 }));
+    try {
+      await expect(sdk.requestRefund(params)).resolves.toEqual(accepted);
+      expect(send).toHaveBeenCalledWith(
+        "https://api.partners.airalo.com/v2/refund",
+        expect.objectContaining({ method: "POST" }),
+      );
+      await expect(sdk.requestRefund(params)).rejects.toMatchObject({
+        statusCode: 200,
+      });
+      await expect(sdk.requestRefund(params)).rejects.toThrow(
+        "Missing refund ID",
+      );
+      expect(send).toHaveBeenCalledTimes(3);
+    } finally {
+      send.mockRestore();
+    }
   });
 
   test("returns the submission through the instance API", async () => {

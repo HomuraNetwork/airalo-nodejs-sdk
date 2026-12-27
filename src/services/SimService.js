@@ -3,6 +3,7 @@ const Crypt = require("../helpers/Crypt");
 const AiraloException = require("../exceptions/AiraloException");
 const API_CONSTANTS = require("../constants/ApiConstants");
 const {
+  REFUND_REASONS,
   REFUND_ICCID_LIMIT,
   REFUND_NOTES_LIMIT,
 } = require("../constants/SdkConstants");
@@ -32,7 +33,7 @@ class SimService {
         `Provide 1 to ${REFUND_ICCID_LIMIT} ICCIDs as strings.`,
       );
     }
-    if (typeof reason !== "string" || !reason.trim()) {
+    if (!REFUND_REASONS.includes(reason)) {
       throw new AiraloException("A refund reason is required.");
     }
     if (
@@ -56,7 +57,7 @@ class SimService {
     // Use the same multipart boundary for the header and the bytes sent by HttpClient.
     const encoded = new Response(form);
     const body = Buffer.from(await encoded.arrayBuffer());
-    return this.httpClient
+    const result = await this.httpClient
       .setHeaders([
         "Accept: application/json",
         `Authorization: Bearer ${this.accessToken}`,
@@ -65,7 +66,14 @@ class SimService {
       .request(`${this.baseUrl}${API_CONSTANTS.ENDPOINTS.REFUND}`, {
         method: "POST",
         body,
+        expectedStatus: 202,
       });
+    if (
+      typeof result?.data?.refund_id !== "string" ||
+      !result.data.refund_id.trim()
+    )
+      throw new AiraloException("Missing refund ID");
+    return result;
   }
 
   /**

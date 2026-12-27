@@ -3,6 +3,7 @@ const AiraloStatic = require("./AiraloStatic");
 const Cached = require("./helpers/Cached");
 
 module.exports = {
+  refundReasons: require("./constants/SdkConstants").REFUND_REASONS,
   Airalo,
   AiraloStatic,
   Cached,

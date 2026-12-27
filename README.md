@@ -595,6 +595,8 @@ const response = await airalo.requestRefund({
 const refundId = response.data.refund_id;
 ```
 
+The SDK uses `https://api.partners.airalo.com/v2/`. Read the exported `refundReasons` array for supported codes. Only HTTP 202 with a refund ID confirms submission. Verify ambiguous results in the Partner Platform before resubmitting.
+
 Pass one to five ICCIDs as strings and a [refund reason code](https://developers.partners.airalo.com/request-refund-14583565e0).
 Notes are limited to 255 characters and required for `OTHERS`. The notification email is optional.
 

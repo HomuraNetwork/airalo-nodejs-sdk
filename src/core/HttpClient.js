@@ -19,7 +19,7 @@ class HttpClient {
     return this;
   }
 
-  async request(url, { method, body, headers = {} } = {}) {
+  async request(url, { method, body, headers = {}, expectedStatus } = {}) {
     const requestHeaders = Object.fromEntries(
       this.requestHeaders.map((header) => {
         const i = header.indexOf(":");
@@ -52,7 +52,7 @@ class HttpClient {
         providerCode: "invalid_response",
       });
     }
-    if (!response.ok)
+    if (!response.ok || (expectedStatus && response.status !== expectedStatus))
       throw Object.assign(new AiraloException("Airalo rejected the request"), {
         statusCode: response.status,
         providerCode: String(payload?.meta?.code || payload?.code || "").slice(

@@ -1,6 +1,6 @@
 const API_CONSTANTS = {
   BASE_URL: {
-    production: "https://partners-api.airalo.com/v2/",
+    production: "https://api.partners.airalo.com/v2/",
   },
   ENDPOINTS: {
     TOKEN: "token",

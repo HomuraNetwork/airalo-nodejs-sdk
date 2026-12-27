@@ -1,4 +1,5 @@
 declare module '@homuranetwork/airalo-sdk' {
+    export const refundReasons: readonly string[];
     export interface AiraloConfig {
         client_id: string;
         client_secret: string;

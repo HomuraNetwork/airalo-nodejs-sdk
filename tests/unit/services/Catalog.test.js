@@ -19,7 +19,7 @@ test("look up an order with SIMs without placing an order", async () => {
   });
   expect(send).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith(
-    "https://partners-api.airalo.com/v2/orders/42?include=sims",
+    "https://api.partners.airalo.com/v2/orders/42?include=sims",
     expect.objectContaining({
       method: "GET",
       headers: expect.objectContaining({ Authorization: "Bearer token" }),

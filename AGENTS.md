@@ -4,7 +4,7 @@ Instructions for AI coding agents working in this repository. Human contributors
 
 ## Purpose
 
-`@homuranetwork/airalo-sdk` is a community-maintained Node.js SDK for the [Airalo Partner API](https://developers.partners.airalo.com/). It wraps the REST API (`https://partners-api.airalo.com/v2/`) and handles authentication, request signing, response caching and rate limiting for the caller.
+`@homuranetwork/airalo-sdk` is a community-maintained Node.js SDK for the [Airalo Partner API](https://developers.partners.airalo.com/). It wraps the REST API (`https://api.partners.airalo.com/v2/`) and handles authentication, request signing, response caching and rate limiting for the caller.
 
 ## Requirements
 
