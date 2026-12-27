@@ -4,7 +4,7 @@ Instructions for AI coding agents working in this repository. Human contributors
 
 ## Purpose
 
-`airalo-sdk` is the official Node.js SDK for the [Airalo Partner API](https://developers.partners.airalo.com/). It wraps the REST API (`https://partners-api.airalo.com/v2/`) and handles authentication, request signing, response caching and rate limiting for the caller.
+`@homuranetwork/airalo-sdk` is a community-maintained Node.js SDK for the [Airalo Partner API](https://developers.partners.airalo.com/). It wraps the REST API (`https://partners-api.airalo.com/v2/`) and handles authentication, request signing, response caching and rate limiting for the caller.
 
 ## Requirements
 
@@ -17,7 +17,7 @@ Instructions for AI coding agents working in this repository. Human contributors
 The package entry point is `index.js`, which re-exports `src/index.js`:
 
 ```javascript
-const { Airalo, AiraloStatic, Cached } = require("airalo-sdk");
+const { Airalo, AiraloStatic, Cached } = require("@homuranetwork/airalo-sdk");
 ```
 
 - `Airalo`: instance API. Call `await airalo.initialize()` before any other method.

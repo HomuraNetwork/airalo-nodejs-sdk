@@ -1,5 +1,7 @@
-# The Official Airalo Partner API NodeJS SDK
-Airalo's Node.js SDK provides extremely simple integration with the RESTful API and adds extra layer of security on top.
+# HomuraNetwork Airalo Partner SDK (unofficial fork)
+
+Maintained by HomuraNetwork, based on the [official Airalo SDK](https://github.com/Airalo/airalo-nodejs-sdk) under the MIT license. Install from GitHub and commit your lockfile.
+
 
 The SDK supports:
 - Auto authentication and encryption
@@ -14,11 +16,11 @@ The SDK supports:
 
 # Installation
 Install the Airalo SDK using npm:
-`npm install airalo-sdk`
+`npm install github:HomuraNetwork/airalo-nodejs-sdk`
 
 OR
 
-Install the Airalo SDK using yarn: `yarn add airalo-sdk`
+Install the Airalo SDK using yarn: `yarn add HomuraNetwork/airalo-nodejs-sdk`
 
 # Using AI agents
 If you work on this SDK with an AI coding agent, point it at [`AGENTS.md`](AGENTS.md). That file covers the repository layout, code conventions, lint and test commands, and how to add an endpoint. Claude Code loads it automatically through `CLAUDE.md`. For a short machine-readable summary of the SDK, see [`llms.txt`](llms.txt).
@@ -28,7 +30,7 @@ The SDK provides two ways to interact with the API:
 
 - Object usage:
 ```javascript
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -43,7 +45,7 @@ const allPackages = await airalo.getAllPackages(true);
 
 - Static usage:
 ```javascript
-const { AiraloStatic } = require('airalo-sdk');
+const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 // `init` must be called before using any of the methods
 await AiraloStatic.init({
@@ -271,7 +273,7 @@ Places an order for a given package id (fetched from any of the packages calls) 
 Full response example can be found here: https://developers.partners.airalo.com/submit-order-11883024e0<br>
 
 ```javascript
-const { Airalo, AiraloStatic } = require('airalo-sdk');
+const { Airalo, AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 // Instance usage
 const airalo = new Airalo({
@@ -414,8 +416,8 @@ Places an iccid with user iccid  and calls `simUsage` endpoint of the REST API. 
 Full response example can be found here: https://developers.partners.airalo.com/get-usage-data-text-voice-11883030e0<br>
 
 ```javascript
-const { Airalo } = require('airalo-sdk');
-const { AiraloStatic } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
+const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 async main() {
     const airalo = new Airalo({
@@ -453,8 +455,8 @@ Places an array of iccids and calls `simUsage` endpoint of the REST API in paral
 Full response example can be found here: https://developers.partners.airalo.com/get-usage-data-text-voice-11883030e0<br>
 
 ```javascript
-const { Airalo } = require('airalo-sdk');
-const { AiraloStatic } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
+const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 async main() {
     const airalo = new Airalo({
@@ -495,8 +497,8 @@ Fetches all available topups for the provided `iccid` belonging to an ordered eS
 Full response example can be found here: https://developers.partners.airalo.com/get-top-up-package-list-11883031e0<br>
 
 ```javascript
-const { Airalo } = require('airalo-sdk');
-const { AiraloStatic } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
+const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 async main() {
     const airalo = new Airalo({
@@ -536,8 +538,8 @@ Fetches package history for the provided `iccid` belonging to an ordered eSIM. <
 Full response example can be found here: https://developers.partners.airalo.com/get-esim-package-history-11883032e0<br>
 
 ```javascript
-const { Airalo } = require('airalo-sdk');
-const { AiraloStatic } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
+const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 async main() {
     const airalo = new Airalo({
@@ -602,7 +604,7 @@ Full response example can be found here: https://developers.partners.airalo.com/
 
 ```javascript
 
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -618,7 +620,7 @@ const allPackages = await airalo.topup(packageId, iccid);
 //
 // Static usage
 //
-const { AiraloStatic } = require('airalo-sdk');
+const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 // `init` must be called before using any of the methods
 await AiraloStatic.init({
@@ -634,7 +636,7 @@ const allPackages = await AiraloStatic.topup(packageId, iccid);
 `async voucher(usageLimit, amount, quantity, isPaid = false, voucherCode = null)` method calls the `voucher` endpoint of the REST API.
 
 ```javascript
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -651,7 +653,7 @@ const vouchers = await airalo.voucher(40, 22, 1, false, 'ABC111');
 //
 // Static usage
 //
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 await AiraloStatic.init({
     client_id: '<YOUR_API_CLIENT_ID>',
@@ -688,7 +690,7 @@ Example response:
 Full response example can be found here: https://developers.partners.airalo.com/esim-voucher-11883065e0<br>
 
 ```javascript
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -712,7 +714,7 @@ const vouchers = await airalo.esimVouchers({
 //
 // Static usage
 //
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 await AiraloStatic.init({
     client_id: '<YOUR_API_CLIENT_ID>',
@@ -764,7 +766,7 @@ NOTE: This endpoint must be enabled before you can use it.
  
 Example:
 ```javascript
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -779,7 +781,7 @@ const rates = await airalo.getExchangeRates('2025-01-30', null, null, 'AUD,GBP,E
 //
 // Static usage
 //
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 await AiraloStatic.init({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -826,7 +828,7 @@ Places an `iccid` with user iccid & `language` with language like en,de. by defa
 Full response example can be found here: https://developers.partners.airalo.com/get-installation-instructions-11883029e0<br>
 
 ```javascript
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -841,7 +843,7 @@ const instructions = await airalo.getSimInstructions('893000000000002115');
 //
 // Static usage
 //
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 await AiraloStatic.init({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -1068,7 +1070,7 @@ Places future order for a given package id (fetched from any of the packages cal
 >`dueDate` should always be in UTC timezone and in the format `YYYY-MM-DD HH:MM`<br>
 
 ```javascript
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -1093,7 +1095,7 @@ const futureOrder = await airalo.createFutureOrder(
 //
 // Static usage
 //
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 await AiraloStatic.init({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -1135,7 +1137,7 @@ Example response for the call:<br>
 
 Cancels future orders and calls `cancel-future-orders` endpoint of the REST API.
 ```javascript
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -1154,7 +1156,7 @@ const cancelFutureOrders = await airalo.cancelFutureOrder(
 //
 // Static usage
 //
-const { AiraloStatic } = require('airalo-sdk');
+const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 await AiraloStatic.init({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -1186,7 +1188,7 @@ Example response for the call:<br>
 Calls the compatible eSIM devices endpoint of the REST API.
 ```javascript
 
-const { Airalo } = require('airalo-sdk');
+const { Airalo } = require('@homuranetwork/airalo-sdk');
 
 const airalo = new Airalo({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -1199,7 +1201,7 @@ const devices = await airalo.getCompatibleDevices();
 //
 // Static usage
 //
-const { AiraloStatic } = require('airalo-sdk');
+const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
 await AiraloStatic.init({
     client_id: '<YOUR_API_CLIENT_ID>',              // mandatory
@@ -1244,6 +1246,6 @@ Example response for the call:<br>
 - All exceptions thrown by the SDK are instance of `AiraloException`
 - To clear all cache (not recommended to clear cache on production often) you can just do the following:
 ```javascript
-const { Cached } = require('airalo-sdk');
+const { Cached } = require('@homuranetwork/airalo-sdk');
 await Cached.clearCache();
 ```

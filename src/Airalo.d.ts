@@ -1,4 +1,4 @@
-declare module 'airalo-sdk' {
+declare module '@homuranetwork/airalo-sdk' {
     export interface AiraloConfig {
         client_id: string;
         client_secret: string;

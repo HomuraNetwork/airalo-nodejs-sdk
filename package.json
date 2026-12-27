@@ -1,15 +1,17 @@
 {
-  "name": "airalo-sdk",
-  "version": "1.3.0",
-  "description": "The Official Airalo Partner API NodeJS SDK",
+  "name": "@homuranetwork/airalo-sdk",
+  "version": "1.4.0",
+  "description": "HomuraNetwork Airalo Partner SDK (unofficial fork)",
   "main": "index.js",
+  "types": "src/Airalo.d.ts",
+  "files": ["index.js", "src"],
   "scripts": {
     "test": "jest",
     "lint": "eslint"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Airalo/airalo-nodejs-sdk.git"
+    "url": "git+https://github.com/HomuraNetwork/airalo-nodejs-sdk.git"
   },
   "keywords": [
     "Airalo",
@@ -29,9 +31,9 @@
   "author": "Airalo PX Gamma Team",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/Airalo/airalo-nodejs-sdk/issues"
+    "url": "https://github.com/HomuraNetwork/airalo-nodejs-sdk/issues"
   },
-  "homepage": "https://github.com/Airalo/airalo-nodejs-sdk#readme",
+  "homepage": "https://github.com/HomuraNetwork/airalo-nodejs-sdk#readme",
   "devDependencies": {
     "@eslint/js": "^9.19.0",
     "eslint": "^9.19.0",
