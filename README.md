@@ -26,6 +26,8 @@ Install the Airalo SDK using yarn: `yarn add HomuraNetwork/airalo-nodejs-sdk`
 If you work on this SDK with an AI coding agent, point it at [`AGENTS.md`](AGENTS.md). That file covers the repository layout, code conventions, lint and test commands, and how to add an endpoint. Claude Code loads it automatically through `CLAUDE.md`. For a short machine-readable summary of the SDK, see [`llms.txt`](llms.txt).
 
 # Initialization
+
+Optional configuration includes `timeoutSeconds` (60 by default), async `checkReady` and synchronous `beforeRequest`. Each HTTP dispatch awaits readiness and checks permission immediately before sending. Throw to stop dispatch. Requests reject redirects and never replay an order or refund on HTTP 417.
 The SDK provides two ways to interact with the API:
 
 - Object usage:
@@ -58,7 +60,7 @@ const allPackages = await AiraloStatic.getAllPackages(true);
 
 ## Cache Configuration
 
-The SDK caches API responses to improve performance. By default, cache files are stored in `.cache` directory relative to your current working directory.
+The SDK caches API responses to improve performance. By default, cache files are stored in the system temporary directory under `airalo-sdk-cache`.
 
 ### Custom Cache Location
 
@@ -81,7 +83,7 @@ AIRALO_SDK_CACHE_PATH="/path/to/cache"
 
 1. Programmatically set path (via `setCachePath()` method)
 2. Environment variable (`AIRALO_SDK_CACHE_PATH`)
-3. Default path (`.cache` in current working directory)
+3. Default path (`airalo-sdk-cache` in the system temporary directory)
 
 Both absolute and relative paths are supported. The SDK will automatically create the cache directory if it doesn't exist.
 

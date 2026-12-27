@@ -47,6 +47,8 @@ class OAuthService {
         const decryptedToken = Crypt.decrypt(token, this.getEncryptionKey());
         return decryptedToken;
       } catch (error) {
+        if (this.config.data?.beforeRequest || this.config.data?.checkReady)
+          throw error;
         retryCount++;
         if (retryCount >= OAuthService.RETRY_LIMIT) {
           throw new AiraloException(

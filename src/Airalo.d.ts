@@ -2,7 +2,10 @@ declare module '@homuranetwork/airalo-sdk' {
     export interface AiraloConfig {
         client_id: string;
         client_secret: string;
-        http_headers?: Record<string, string>;
+        http_headers?: string[];
+        timeoutSeconds?: number;
+        checkReady?: () => Promise<void>;
+        beforeRequest?: () => void;
     }
 
     export interface HttpRequestOptions {
@@ -171,7 +174,6 @@ declare module '@homuranetwork/airalo-sdk' {
         constructor(config: AiraloConfig);
         setHeaders(headers: string[]): this;
         setTimeout(timeout?: number): this;
-        ignoreSSL(): this;
         request(url: string, options?: HttpRequestOptions): Promise<any>;
         get(url: string, params?: Record<string, any>): Promise<any>;
         post(url: string, params?: Record<string, any>): Promise<any>;

@@ -6,7 +6,7 @@ const SDK_CONSTANTS = require("../constants/SdkConstants");
 class Cached {
   static CACHE_KEY = SDK_CONSTANTS.CACHE.KEY;
   static TTL = SDK_CONSTANTS.CACHE.TTL;
-  static cachePath = path.join(process.cwd(), ".cache");
+  static cachePath = path.join(require("os").tmpdir(), "airalo-sdk-cache");
   static customCachePath = null;
 
   static setCachePath(path) {
@@ -25,43 +25,31 @@ class Cached {
   }
 
   static async get(work, cacheName, ttl = 3600) {
-    await this.init();
-    const id = this.getID(cacheName);
-
+    const file = path.join(this.getCachePath(), this.getID(cacheName));
     try {
-      const cacheFile = path.join(this.getCachePath(), id);
-
-      try {
-        const cacheData = await fs.readFile(cacheFile, "utf8");
-        const { data, expiresAt } = JSON.parse(cacheData);
-
-        if (expiresAt > Date.now()) {
-          return data;
-        }
-
-        await fs.unlink(cacheFile);
-      } catch {
-        // Cache miss or invalid cache
-      }
-
-      const result = typeof work === "function" ? await work() : work;
-
-      if (result) {
-        const cacheData = {
-          data: result,
-          expiresAt: Date.now() + (ttl || this.TTL) * 1000,
-        };
-
-        await fs.writeFile(cacheFile, JSON.stringify(cacheData), {
-          mode: 0o777,
-        });
-      }
-
-      return result;
+      const { data, expiresAt } = JSON.parse(await fs.readFile(file, "utf8"));
+      if (expiresAt > Date.now()) return data;
     } catch {
-      // On cache error, still return the work result
-      return typeof work === "function" ? await work() : work;
+      // Missing or unreadable cache entries are misses.
     }
+
+    const result = typeof work === "function" ? await work() : work;
+    if (result) {
+      try {
+        await this.init();
+        await fs.writeFile(
+          file,
+          JSON.stringify({
+            data: result,
+            expiresAt: Date.now() + (ttl || this.TTL) * 1000,
+          }),
+          { mode: 0o600 },
+        );
+      } catch {
+        // A failed cache write must never repeat the API call.
+      }
+    }
+    return result;
   }
 
   static async clearCache() {
@@ -80,7 +68,7 @@ class Cached {
   }
 
   static async init() {
-    await fs.mkdir(this.getCachePath(), { recursive: true });
+    await fs.mkdir(this.getCachePath(), { recursive: true, mode: 0o700 });
   }
 
   static getID(key) {

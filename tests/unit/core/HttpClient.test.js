@@ -1,5 +1,7 @@
 const http = require("node:http");
-const https = require("node:https");
+const Config = require("../../../src/core/Config");
+const Cached = require("../../../src/helpers/Cached");
+const config = new Config({ client_id: "id", client_secret: "secret" });
 const { once } = require("node:events");
 const HttpClient = require("../../../src/core/HttpClient");
 
@@ -14,22 +16,57 @@ test("a stalled refund times out and closes without resubmission", async () => {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
 
-  // Keep the real ClientRequest and socket, avoiding a TLS certificate fixture.
-  const dispatch = jest
-    .spyOn(https, "request")
-    .mockImplementation(http.request);
   try {
-    const client = new HttpClient({ getHttpHeaders: () => [] }).setTimeout(0.2);
-    const url = `https://127.0.0.1:${server.address().port}/v2/refund`;
+    const client = new HttpClient(config).setTimeout(0.2);
+    const url = `http://127.0.0.1:${server.address().port}/v2/refund`;
     await expect(client.post(url, { iccids: ["001"] })).rejects.toMatchObject({
       code: "ETIMEDOUT",
     });
-    expect(dispatch).toHaveBeenCalledTimes(1);
-    expect(dispatch.mock.results[0].value.destroyed).toBe(true);
     expect(received).toEqual([["POST", "/v2/refund"]]);
   } finally {
-    dispatch.mockRestore();
     server.close();
     await once(server, "close");
   }
+});
+
+test("a rejected POST is sent once and error details stay private", async () => {
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockResolvedValue(
+      new Response(
+        JSON.stringify({ meta: { code: "denied" }, message: "private" }),
+        { status: 417 },
+      ),
+    );
+  try {
+    const client = new HttpClient(config);
+    await expect(client.post("https://example.test")).rejects.toMatchObject({
+      statusCode: 417,
+      providerCode: "denied",
+      message: "Airalo rejected the request",
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    send.mockRestore();
+  }
+});
+
+test("a dispatch veto survives a cache miss without a second attempt", async () => {
+  const beforeRequest = jest.fn(() => {
+    throw new Error("stopped");
+  });
+  const checkReady = jest.fn(async () => {});
+  const client = new HttpClient(
+    new Config({
+      client_id: "id",
+      client_secret: "secret",
+      checkReady,
+      beforeRequest,
+    }),
+  );
+  await expect(
+    Cached.get(() => client.get("https://example.test"), "dispatch-veto"),
+  ).rejects.toThrow("stopped");
+  expect(checkReady).toHaveBeenCalledTimes(1);
+  expect(beforeRequest).toHaveBeenCalledTimes(1);
 });
