@@ -1,3 +1,4 @@
+const BalanceService = require("./services/BalanceService");
 const Config = require("./core/Config");
 const HttpClient = require("./core/HttpClient");
 const Signature = require("./helpers/Signature");
@@ -310,6 +311,11 @@ class AiraloStatic {
     });
   }
 
+  static async getBalances() {
+    this.checkInitialized();
+    return this.balanceService.getBalances();
+  }
+
   static async getCompatibleDevices() {
     this.checkInitialized();
     return this.compatibleDevicesService.getCompatibleDevices();
@@ -360,6 +366,9 @@ class AiraloStatic {
         this.signature,
         token,
       );
+    this.balanceService =
+      this.pool["balanceService"] ??
+      new BalanceService(this.config, this.httpClient, token);
     this.compatibleDevicesService =
       this.pool["compatibleDevicesService"] ??
       new CompatibleDevicesService(this.config, this.httpClient, token);

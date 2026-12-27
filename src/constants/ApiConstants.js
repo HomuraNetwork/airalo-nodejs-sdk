@@ -4,6 +4,7 @@ const API_CONSTANTS = {
   },
   ENDPOINTS: {
     TOKEN: "token",
+    BALANCE: "balance",
     PACKAGES: "packages",
     ORDERS_SLUG: "orders",
     ASYNC_ORDERS_SLUG: "orders-async",

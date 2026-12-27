@@ -89,6 +89,8 @@ Both absolute and relative paths are supported. The SDK will automatically creat
 
 # Methods Interface
 
+- `await airalo.getBalances()` or `await AiraloStatic.getBalances()` fetches fresh available balances from [GET /v2/balance](https://developers.partners.airalo.com/get-balance-11883045e0). Returns an array of `{ amount, currency }` in supplier units, including zero. An empty array means there is no account.
+
 - `await airalo.getOrder(id)` retrieves one order including SIMs.
 - `await airalo.getPackagePages({ pageSize: 1000, concurrency: 4, maxPages: 10 })` fetches fresh pages in order. Use `page` for a single page. The result includes `pagesFetched`, `pagesAvailable` and `pagesCapped`. A missing advertised page rejects the entire call. Do not reconcile deletions from a capped or single-page result.
 

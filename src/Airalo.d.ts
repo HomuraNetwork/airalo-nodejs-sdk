@@ -524,6 +524,7 @@ declare module '@homuranetwork/airalo-sdk' {
     }
 
     export class Airalo {
+        getBalances(): Promise<Array<{ amount: number; currency: string }>>;
         getOrder(id: string | number): Promise<OrderResponse>;
         getPackagePages(options?: PackagePageOptions): Promise<PackagePages>;
         constructor(config: AiraloConfig);
@@ -598,6 +599,7 @@ declare module '@homuranetwork/airalo-sdk' {
     }
 
     export class AiraloStatic {
+        static getBalances(): Promise<Array<{ amount: number; currency: string }>>;
         static getOrder(id: string | number): Promise<OrderResponse>;
         static getPackagePages(options?: PackagePageOptions): Promise<PackagePages>;
         static init(config: AiraloConfig): Promise<void>;

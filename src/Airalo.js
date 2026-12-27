@@ -1,3 +1,4 @@
+const BalanceService = require("./services/BalanceService");
 const Config = require("./core/Config");
 const HttpClient = require("./core/HttpClient");
 const OAuthService = require("./services/OAuthService");
@@ -74,6 +75,11 @@ class Airalo {
       this.config,
       this.httpClient,
       this.signature,
+      this.token,
+    );
+    this.services.balance = new BalanceService(
+      this.config,
+      this.httpClient,
       this.token,
     );
     this.services.compatibleDevices = new CompatibleDevicesService(
@@ -355,6 +361,11 @@ class Airalo {
     };
 
     return this.services.futureOrders.cancelFutureOrder(payload);
+  }
+
+  async getBalances() {
+    this._isInitialised();
+    return this.services.balance.getBalances();
   }
 
   async getCompatibleDevices() {
