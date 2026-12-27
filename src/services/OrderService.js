@@ -17,6 +17,21 @@ class OrderService {
     this.accessToken = accessToken;
   }
 
+  async getOrder(id) {
+    if (
+      !(Number.isSafeInteger(id) && id > 0) &&
+      !(typeof id === "string" && /^[a-zA-Z0-9_-]+$/.test(id))
+    ) {
+      throw new AiraloException("Invalid order ID");
+    }
+    return this.httpClient
+      .setHeaders([`Authorization: Bearer ${this.accessToken}`])
+      .get(
+        `${this.config.getUrl()}${API_CONSTANTS.ENDPOINTS.ORDERS_SLUG}/${id}`,
+        { include: "sims" },
+      );
+  }
+
   async createOrder(payload) {
     this.validateOrder(payload);
 

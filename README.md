@@ -88,6 +88,11 @@ AIRALO_SDK_CACHE_PATH="/path/to/cache"
 Both absolute and relative paths are supported. The SDK will automatically create the cache directory if it doesn't exist.
 
 # Methods Interface
+
+- `await airalo.getOrder(id)` retrieves one order including SIMs.
+- `await airalo.getPackagePages({ pageSize: 1000, concurrency: 4, maxPages: 10 })` fetches fresh pages in order. Use `page` for a single page. The result includes `pagesFetched`, `pagesAvailable` and `pagesCapped`. A missing advertised page rejects the entire call. Do not reconcile deletions from a capped or single-page result.
+
+Both methods are also available on `AiraloStatic`.
 <h2> Packages </h2>
 
 >**_NOTE:_**<br>

@@ -17,6 +17,67 @@ class PackagesService {
     this.httpClient = httpClient;
   }
 
+  async getPackagePages({
+    page = null,
+    pageSize = 1000,
+    concurrency = 4,
+    maxPages = null,
+  } = {}) {
+    for (const value of [page ?? 1, pageSize, concurrency, maxPages ?? 1]) {
+      if (!Number.isSafeInteger(value) || value < 1)
+        throw new AiraloException(
+          "Expected positive integer pagination options",
+        );
+    }
+    const url = this.buildUrl({ limit: pageSize });
+    const fetchPage = async (number) => {
+      const result = await this.httpClient
+        .setHeaders([`Authorization: Bearer ${this.accessToken}`])
+        .get(url, { page: number });
+      if (
+        !Array.isArray(result?.data) ||
+        (number > 1 && !page && !result.data.length)
+      )
+        throw new AiraloException("Invalid package page");
+      return result;
+    };
+    const first = await fetchPage(page ?? 1);
+    const pagesAvailable = Number(first.meta?.last_page);
+    if (
+      !Number.isSafeInteger(pagesAvailable) ||
+      pagesAvailable < 1 ||
+      (!page && pagesAvailable > 1 && !first.data.length)
+    )
+      throw new AiraloException("Invalid package pagination");
+    const pagesFetched = page
+      ? 1
+      : Math.min(maxPages ?? pagesAvailable, pagesAvailable);
+    const data = [...first.data];
+    let { pricing } = first;
+    for (let start = 2; start <= pagesFetched; start += concurrency) {
+      const count = Math.min(concurrency, pagesFetched - start + 1);
+      const batch = await Promise.allSettled(
+        Array.from({ length: count }, (_, i) => fetchPage(start + i)),
+      );
+      for (const result of batch) {
+        if (result.status === "rejected") throw result.reason;
+        data.push(...result.value.data);
+        pricing ??= result.value.pricing;
+      }
+    }
+    return {
+      data,
+      pricing,
+      meta: first.meta,
+      parallel: concurrency > 1,
+      pageSize,
+      pageConcurrency: concurrency,
+      pagesFetched,
+      pagesAvailable,
+      pagesCapped: !page && pagesFetched < pagesAvailable,
+    };
+  }
+
   async getPackages(params = {}) {
     const url = this.buildUrl(params);
 

@@ -87,6 +87,16 @@ class Airalo {
     return this;
   }
 
+  async getOrder(id) {
+    this._isInitialised();
+    return this.services.order.getOrder(id);
+  }
+
+  async getPackagePages(options) {
+    this._isInitialised();
+    return this.services.packages.getPackagePages(options);
+  }
+
   // Package methods
   async getAllPackages(flat = false, limit = null, page = null) {
     this._isInitialised();

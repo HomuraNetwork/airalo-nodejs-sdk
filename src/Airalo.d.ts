@@ -133,6 +133,23 @@ declare module '@homuranetwork/airalo-sdk' {
         }>;
     }
 
+    export interface PackagePageOptions {
+        page?: number | null;
+        pageSize?: number;
+        concurrency?: number;
+        maxPages?: number | null;
+    }
+
+    export interface PackagePages extends PackageResponse {
+        pricing?: unknown;
+        parallel: boolean;
+        pageSize: number;
+        pageConcurrency: number;
+        pagesFetched: number;
+        pagesAvailable: number;
+        pagesCapped: boolean;
+    }
+
     export interface PackageResponse {
         data: Package[];
         meta?: {
@@ -505,7 +522,9 @@ declare module '@homuranetwork/airalo-sdk' {
         cancelFutureOrder(payload: CancelFutureOrderPayload): Promise<CancelFutureOrderResponse>;
     }
 
-    export default class Airalo {
+    export class Airalo {
+        getOrder(id: string | number): Promise<OrderResponse>;
+        getPackagePages(options?: PackagePageOptions): Promise<PackagePages>;
         constructor(config: AiraloConfig);
         initialize(): Promise<this>;
 
@@ -578,6 +597,8 @@ declare module '@homuranetwork/airalo-sdk' {
     }
 
     export class AiraloStatic {
+        static getOrder(id: string | number): Promise<OrderResponse>;
+        static getPackagePages(options?: PackagePageOptions): Promise<PackagePages>;
         static init(config: AiraloConfig): Promise<void>;
 
         // New static SIM-related methods

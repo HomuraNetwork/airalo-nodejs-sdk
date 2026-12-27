@@ -53,6 +53,16 @@ class AiraloStatic {
     }
   }
 
+  static async getOrder(id) {
+    this.checkInitialized();
+    return this.orderService.getOrder(id);
+  }
+
+  static async getPackagePages(options) {
+    this.checkInitialized();
+    return this.packagesService.getPackagePages(options);
+  }
+
   // Package methods
   static async getAllPackages(flat = false, limit = null, page = null) {
     this.checkInitialized();
