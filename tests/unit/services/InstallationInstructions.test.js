@@ -104,27 +104,12 @@ describe("InstallationInstructionsService", () => {
     expect(result).toBeNull();
   });
 
-  test("should cache responses", async () => {
-    let callCount = 0;
-    Cached.get.mockImplementation((fn) => {
-      if (callCount === 0) {
-        callCount++;
-        return fn();
-      }
-      return {
-        data: {
-          iccid: validIccid,
-          instructions: [{ title: "Step 1", description: "Test" }],
-        },
-      };
-    });
-
+  test("fetches fresh installation secrets without a disk cache", async () => {
     const params = { iccid: validIccid, language: "en" };
-
     await instructionsService.getInstructions(params);
     await instructionsService.getInstructions(params);
-
-    expect(mockHttpClient.get).toHaveBeenCalledTimes(1);
+    expect(mockHttpClient.get).toHaveBeenCalledTimes(2);
+    expect(Cached.get).not.toHaveBeenCalled();
   });
 
   test("should get instructions through Airalo wrapper", async () => {
