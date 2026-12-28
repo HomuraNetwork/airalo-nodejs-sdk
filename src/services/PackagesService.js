@@ -4,6 +4,28 @@ const AiraloException = require("../exceptions/AiraloException");
 const API_CONSTANTS = require("../constants/ApiConstants");
 
 class PackagesService {
+  async getProductInformation(slug) {
+    if (typeof slug !== "string" || !/^[a-zA-Z0-9_-]+$/.test(slug))
+      throw new AiraloException("Invalid package slug");
+    const result = await this.httpClient
+      .setHeaders([`Authorization: Bearer ${this.accessToken}`])
+      .get(
+        this.baseUrl +
+          API_CONSTANTS.ENDPOINTS.PACKAGES +
+          "/" +
+          slug +
+          "/" +
+          API_CONSTANTS.ENDPOINTS.PRODUCT_INFORMATION,
+      );
+    if (
+      result?.data?.package_id !== slug ||
+      !result.data.version_hash ||
+      typeof result.data.is_fair_usage_policy !== "boolean"
+    )
+      throw new AiraloException("Invalid product information");
+    return result.data;
+  }
+
   constructor(config, httpClient, accessToken) {
     if (!accessToken) {
       throw new AiraloException(

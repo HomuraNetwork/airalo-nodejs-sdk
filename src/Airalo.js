@@ -1,3 +1,4 @@
+const NotificationService = require("./services/NotificationService");
 const BalanceService = require("./services/BalanceService");
 const Config = require("./core/Config");
 const HttpClient = require("./core/HttpClient");
@@ -75,6 +76,11 @@ class Airalo {
       this.config,
       this.httpClient,
       this.signature,
+      this.token,
+    );
+    this.services.notification = new NotificationService(
+      this.config,
+      this.httpClient,
       this.token,
     );
     this.services.balance = new BalanceService(
@@ -361,6 +367,46 @@ class Airalo {
     };
 
     return this.services.futureOrders.cancelFutureOrder(payload);
+  }
+
+  async getOrders(options) {
+    this._isInitialised();
+    return this.services.order.getOrders(options);
+  }
+
+  async getNotifications() {
+    this._isInitialised();
+    return this.services.notification.getNotifications();
+  }
+
+  async subscribeNotification(type, url) {
+    this._isInitialised();
+    return this.services.notification.subscribeNotification(type, url);
+  }
+
+  async unsubscribeNotification(type) {
+    this._isInitialised();
+    return this.services.notification.unsubscribeNotification(type);
+  }
+
+  async simulateNotification(type, url, iccid) {
+    this._isInitialised();
+    return this.services.notification.simulateNotification(type, url, iccid);
+  }
+
+  async getProductInformation(slug) {
+    this._isInitialised();
+    return this.services.packages.getProductInformation(slug);
+  }
+
+  async getSim(iccid) {
+    this._isInitialised();
+    return this.services.sims.getSim(iccid);
+  }
+
+  async checkDevice(model) {
+    this._isInitialised();
+    return this.services.compatibleDevices.checkDevice(model);
   }
 
   async getBalances() {

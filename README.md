@@ -1260,3 +1260,11 @@ Example response for the call:<br>
 const { Cached } = require('@homuranetwork/airalo-sdk');
 await Cached.clearCache();
 ```
+## Partner operations
+
+These methods are available on initialized instances and on `AiraloStatic`.
+
+- `getOrders({ description, iccid?, page? })` queries one page including SIMs and status. Description search returns substring matches. Verify order identity before recovery.
+- `getNotifications()` reads registered notification destinations. Use `subscribeNotification(type, httpsUrl)`, `unsubscribeNotification(type)` and `simulateNotification(type, httpsUrl, iccid)` for `webhook_low_data` or `webhook_credit_limit`. Credit alerts use 50, 70, 80 and 90 percent. Simulation sends a real test webhook.
+- `getProductInformation(packageSlug)` returns the versioned product data. `getSim(iccid)` returns the matching eSIM. Keep activation credentials private.
+- `checkDevice(model)` returns whether Airalo lists this model as compatible. A negative answer does not prove incompatibility. Carrier locks must be checked separately.

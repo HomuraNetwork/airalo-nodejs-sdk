@@ -4,6 +4,10 @@ const API_CONSTANTS = {
   },
   ENDPOINTS: {
     TOKEN: "token",
+    NOTIFICATIONS: "notifications",
+    SIMULATOR: "simulator/webhook",
+    PRODUCT_INFORMATION: "product-information",
+    CHECK_DEVICE: "compatible-devices/check",
     BALANCE: "balance",
     PACKAGES: "packages",
     ORDERS_SLUG: "orders",

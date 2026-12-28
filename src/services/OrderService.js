@@ -4,6 +4,31 @@ const API_CONSTANTS = require("../constants/ApiConstants");
 const SDK_CONSTANTS = require("../constants/SdkConstants");
 
 class OrderService {
+  async getOrders({ description, iccid, page = 1 } = {}) {
+    if (
+      typeof description !== "string" ||
+      !description.trim() ||
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      (iccid !== undefined && !/^\d{15,22}$/.test(iccid))
+    )
+      throw new AiraloException("Invalid order search");
+    const result = await this.httpClient
+      .setHeaders([`Authorization: Bearer ${this.accessToken}`])
+      .get(this.config.getUrl() + API_CONSTANTS.ENDPOINTS.ORDERS_SLUG, {
+        include: "sims,status",
+        "filter[description]": description,
+        ...(iccid ? { "filter[iccid]": iccid } : {}),
+        page,
+      });
+    if (
+      !Array.isArray(result?.data) ||
+      !Number.isSafeInteger(result.meta?.last_page)
+    )
+      throw new AiraloException("Invalid orders page");
+    return result;
+  }
+
   constructor(config, httpClient, signature, accessToken) {
     if (!accessToken) {
       throw new AiraloException(

@@ -9,6 +9,16 @@ const {
 } = require("../constants/SdkConstants");
 
 class SimService {
+  async getSim(iccid) {
+    if (!this.isIccid(iccid)) throw new AiraloException("Invalid ICCID");
+    const result = await this.httpClient
+      .setHeaders([`Authorization: Bearer ${this.accessToken}`])
+      .get(this.baseUrl + API_CONSTANTS.ENDPOINTS.SIMS + "/" + iccid);
+    if (result?.data?.iccid !== iccid)
+      throw new AiraloException("Unexpected eSIM");
+    return result.data;
+  }
+
   constructor(config, httpClient, accessToken) {
     if (!accessToken) {
       throw new AiraloException(

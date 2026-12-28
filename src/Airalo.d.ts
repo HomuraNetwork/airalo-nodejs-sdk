@@ -524,6 +524,14 @@ declare module '@homuranetwork/airalo-sdk' {
     }
 
     export class Airalo {
+        getOrders(options: {description: string; iccid?: string; page?: number}): Promise<{ data: OrderResponse["data"][]; meta: { last_page: number } }>;
+        getNotifications(): Promise<Array<{type:string; contact_point:string}>>;
+        subscribeNotification(type: string, url: string): Promise<unknown>;
+        unsubscribeNotification(type:string): Promise<unknown>;
+        simulateNotification(type:string, url:string, iccid:string): Promise<unknown>;
+        getProductInformation(slug:string): Promise<Record<string,unknown>>;
+        getSim(iccid:string): Promise<Record<string,unknown>>;
+        checkDevice(model:string): Promise<boolean>;
         getBalances(): Promise<Array<{ amount: number; currency: string }>>;
         getOrder(id: string | number): Promise<OrderResponse>;
         getPackagePages(options?: PackagePageOptions): Promise<PackagePages>;
@@ -599,6 +607,14 @@ declare module '@homuranetwork/airalo-sdk' {
     }
 
     export class AiraloStatic {
+        static getOrders(options: {description: string; iccid?: string; page?: number}): Promise<{ data: OrderResponse["data"][]; meta: { last_page: number } }>;
+        static getNotifications(): Promise<Array<{type:string; contact_point:string}>>;
+        static subscribeNotification(type: string, url: string): Promise<unknown>;
+        static unsubscribeNotification(type:string): Promise<unknown>;
+        static simulateNotification(type:string, url:string, iccid:string): Promise<unknown>;
+        static getProductInformation(slug:string): Promise<Record<string,unknown>>;
+        static getSim(iccid:string): Promise<Record<string,unknown>>;
+        static checkDevice(model:string): Promise<boolean>;
         static getBalances(): Promise<Array<{ amount: number; currency: string }>>;
         static getOrder(id: string | number): Promise<OrderResponse>;
         static getPackagePages(options?: PackagePageOptions): Promise<PackagePages>;

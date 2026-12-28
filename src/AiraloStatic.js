@@ -1,3 +1,4 @@
+const NotificationService = require("./services/NotificationService");
 const BalanceService = require("./services/BalanceService");
 const Config = require("./core/Config");
 const HttpClient = require("./core/HttpClient");
@@ -311,6 +312,46 @@ class AiraloStatic {
     });
   }
 
+  static async getOrders(options) {
+    this.checkInitialized();
+    return this.orderService.getOrders(options);
+  }
+
+  static async getNotifications() {
+    this.checkInitialized();
+    return this.notificationService.getNotifications();
+  }
+
+  static async subscribeNotification(type, url) {
+    this.checkInitialized();
+    return this.notificationService.subscribeNotification(type, url);
+  }
+
+  static async unsubscribeNotification(type) {
+    this.checkInitialized();
+    return this.notificationService.unsubscribeNotification(type);
+  }
+
+  static async simulateNotification(type, url, iccid) {
+    this.checkInitialized();
+    return this.notificationService.simulateNotification(type, url, iccid);
+  }
+
+  static async getProductInformation(slug) {
+    this.checkInitialized();
+    return this.packagesService.getProductInformation(slug);
+  }
+
+  static async getSim(iccid) {
+    this.checkInitialized();
+    return this.simService.getSim(iccid);
+  }
+
+  static async checkDevice(model) {
+    this.checkInitialized();
+    return this.compatibleDevicesService.checkDevice(model);
+  }
+
   static async getBalances() {
     this.checkInitialized();
     return this.balanceService.getBalances();
@@ -366,6 +407,9 @@ class AiraloStatic {
         this.signature,
         token,
       );
+    this.notificationService =
+      this.pool["notificationService"] ??
+      new NotificationService(this.config, this.httpClient, token);
     this.balanceService =
       this.pool["balanceService"] ??
       new BalanceService(this.config, this.httpClient, token);
