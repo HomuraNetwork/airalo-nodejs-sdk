@@ -43,6 +43,7 @@ class HttpClient {
       headers = {},
       authSignal,
       requestSignal,
+      usageBatch,
       expectedStatus,
     } = {},
   ) {
@@ -61,6 +62,10 @@ class HttpClient {
       ? url.slice(base.length).split("?")[0]
       : "";
     const bucket = JSON.stringify([base, client_id, path]);
+    const isUsage =
+      path.startsWith(ENDPOINTS.SIMS + "/") &&
+      path.endsWith("/" + ENDPOINTS.SIMS_USAGE);
+    const usageBucket = JSON.stringify([base, client_id, "bulk-usage"]);
     const needsToken =
       requestHeaders.Authorization &&
       this.oauth &&
@@ -76,6 +81,19 @@ class HttpClient {
       requestSignal?.throwIfAborted();
       authSignal?.throwIfAborted();
       beforeRequest?.();
+      if (usageBatch) {
+        const until = Math.max(
+          cooldowns.get(usageBucket) ?? 0,
+          this.oauth?.cooldownUntil?.() ?? 0,
+        );
+        if (until > Date.now())
+          usageBatch.retryAt = Math.max(until, usageBatch.retryAt);
+        if (usageBatch.retryAt)
+          throw Object.assign(new AiraloException("Usage deferred"), {
+            code: "USAGE_DEFERRED",
+            retryAt: usageBatch.retryAt,
+          });
+      }
       const until = cooldowns.get(bucket);
       if (until > Date.now())
         throw Object.assign(new AiraloException("Rate limited"), {
@@ -137,7 +155,12 @@ class HttpClient {
         } catch {
           // The rejected token stays blocked locally. Preserve the original HTTP status.
         }
-      if (response.status === 429) {
+      if (
+        response.status === 429 ||
+        ((isUsage || path === ENDPOINTS.TOKEN) &&
+          !response.ok &&
+          response.headers?.get?.("retry-after"))
+      ) {
         const raw = response.headers?.get?.("retry-after")?.trim();
         const time =
           raw && /^\d+$/.test(raw)
@@ -147,7 +170,16 @@ class HttpClient {
           Number.isFinite(time) && time > Date.now()
             ? time
             : Date.now() + 60000;
-        if (path) backoff(bucket, retryAt);
+        if (
+          path &&
+          (response.status === 429 || usageBatch || path === ENDPOINTS.TOKEN)
+        )
+          backoff(bucket, retryAt);
+        // Legacy reads also inform the batch guard, but keep their own per-path behavior.
+        if (isUsage) backoff(usageBucket, retryAt);
+        if (usageBatch) {
+          usageBatch.retryAt = Math.max(usageBatch.retryAt, retryAt);
+        }
       }
       if (method !== "HEAD" && response.status !== 204)
         payload = await (io ? io.run(() => response.json()) : response.json());
@@ -187,10 +219,15 @@ class HttpClient {
     return payload;
   }
 
-  async get(url, params = {}, requestSignal = undefined) {
+  async get(
+    url,
+    params = {},
+    requestSignal = undefined,
+    usageBatch = undefined,
+  ) {
     if (Object.keys(params).length)
       url += (url.includes("?") ? "&" : "?") + querystring.stringify(params);
-    return this.request(url, { method: "GET", requestSignal });
+    return this.request(url, { method: "GET", requestSignal, usageBatch });
   }
 
   async post(url, params = {}, authSignal = undefined) {

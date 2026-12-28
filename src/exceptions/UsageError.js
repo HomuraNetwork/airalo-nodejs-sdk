@@ -5,6 +5,12 @@ class UsageError extends AiraloException {
   constructor(error) {
     super(error ? "Usage request failed" : "Missing or invalid usage data");
     this.name = "UsageError";
+    if (error?.code === "USAGE_DEFERRED" && Number.isFinite(error.retryAt)) {
+      this.code = "USAGE_DEFERRED";
+      this.message = "Usage deferred";
+      this.retryAt = error.retryAt;
+      return;
+    }
     this.code = error ? "USAGE_REQUEST_FAILED" : "USAGE_DATA_MISSING";
     if (Number.isInteger(error?.statusCode)) this.statusCode = error.statusCode;
     if (Number.isFinite(error?.retryAt)) this.retryAt = error.retryAt;

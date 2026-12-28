@@ -41,6 +41,10 @@ function usageData(id, data) {
     result.expired_at = data.expired_at;
   if (typeof data.is_unlimited === "boolean" || data.is_unlimited === null)
     result.is_unlimited = data.is_unlimited;
+  for (const field of ["updated_at", "last_updated_at", "timestamp"]) {
+    if (typeof data[field] === "string" || Number.isFinite(data[field]))
+      result[field] = data[field];
+  }
   return result;
 }
 
@@ -197,8 +201,8 @@ class SimService {
       const client = this.httpClient.setHeaders([
         `Authorization: Bearer ${this.accessToken}`,
       ]);
-      const response = await (signal
-        ? client.get(url, {}, signal)
+      const response = await (options
+        ? client.get(url, {}, signal, options.batch)
         : client.get(url));
       const data = response?.data;
       if (
@@ -224,7 +228,7 @@ class SimService {
   }
 
   async usageEntries(iccids, options) {
-    if (!Array.isArray(iccids) || iccids.length === 0) {
+    if (!Array.isArray(iccids) || (!options && iccids.length === 0)) {
       throw new AiraloException(
         'The parameter "iccids" must be an array of ICCID numbers.',
       );
@@ -232,13 +236,13 @@ class SimService {
     const unique = [...new Set(iccids)];
     if (unique.some((id) => !this.isIccid(id)))
       throw new AiraloException('The parameter "iccid" is invalid.');
-    const { concurrency = USAGE_PER_SECOND, signal } = options ?? {};
+    const { concurrency = USAGE_PER_SECOND, signal, batch } = options ?? {};
     const entries = new Array(unique.length);
     const queue = unique.entries();
     let stopped = false;
     const worker = async () => {
       for (const [index, id] of queue) {
-        if (stopped) return;
+        if (stopped || batch?.retryAt) return;
         signal?.throwIfAborted();
         try {
           const response = await this.simUsage({ iccid: id }, options);
@@ -255,6 +259,26 @@ class SimService {
             stopped = true;
             throw error;
           }
+          const auth = error?.phase === "authentication";
+          if (
+            batch &&
+            (error?.statusCode === 429 ||
+              error?.code === "USAGE_DEFERRED" ||
+              (Number.isFinite(error?.retryAt) &&
+                (auth || error.statusCode >= 400)))
+          ) {
+            batch.retryAt = Math.max(
+              batch.retryAt,
+              error.retryAt || Date.now() + 60000,
+            );
+            // OAuth and local dispatch guards failed before any usage GET.
+            if (
+              auth ||
+              error.code === "RATE_LIMIT" ||
+              error.code === "USAGE_DEFERRED"
+            )
+              return;
+          }
           entries[index] = { id, error };
         }
       }
@@ -263,6 +287,14 @@ class SimService {
       Array.from({ length: Math.min(concurrency, unique.length) }, worker),
     );
     signal?.throwIfAborted();
+    if (batch?.retryAt) {
+      for (const [index, id] of unique.entries()) {
+        entries[index] ??= {
+          id,
+          error: { code: "USAGE_DEFERRED", retryAt: batch.retryAt },
+        };
+      }
+    }
     return entries;
   }
 
@@ -296,6 +328,7 @@ class SimService {
       concurrency,
       signal,
       bypassCache,
+      batch: { retryAt: 0 },
     });
     const results = entries.map(({ id, data, error }) => {
       const usage = usageData(id, data);

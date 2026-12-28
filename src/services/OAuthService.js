@@ -70,6 +70,11 @@ class OAuthService {
     );
   }
 
+  cooldownUntil() {
+    const { entry, failure } = this.session();
+    return Math.max(entry?.retryAt ?? 0, failure?.retryAt ?? 0);
+  }
+
   current(token) {
     const { entry } = this.session();
     return entry?.token === token && this.usable(entry);

@@ -97,6 +97,9 @@ declare module "@homuranetwork/airalo-sdk" {
 
   export interface SimUsageResponse {
     data: {
+      updated_at?: string | number;
+      last_updated_at?: string | number;
+      timestamp?: string | number;
       remaining: number; // Remaining data in MB
       total: number; // Total data in MB
       expired_at: string | null; // Expiry timestamp
@@ -114,7 +117,7 @@ declare module "@homuranetwork/airalo-sdk" {
 
   export class UsageError extends Error {
     constructor(error?: unknown);
-    readonly code: "USAGE_REQUEST_FAILED" | "USAGE_DATA_MISSING";
+    readonly code: "USAGE_REQUEST_FAILED" | "USAGE_DATA_MISSING" | "USAGE_DEFERRED";
     readonly statusCode?: number;
     readonly requestCode?: string;
     readonly retryAt?: number;

@@ -193,3 +193,114 @@ test("malformed usage is not cached and unrelated payload is excluded", async ()
   ]);
   expect(send).toHaveBeenCalledTimes(3);
 });
+
+test("empty batch returns no results while the legacy method keeps its validation", async () => {
+  const sdk = await new Airalo(config("empty")).initialize();
+  await expect(sdk.getUsageBulk([])).resolves.toEqual({ results: [] });
+  await expect(sdk.getSimUsageBulk([])).rejects.toThrow();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+test.each([429, 503])(
+  "HTTP %i preserves successes and defers queued and unclaimed IDs across workers",
+  async (status) => {
+    clock();
+    const sdk = await new Airalo({
+      ...config("defer" + status),
+      usagePerSecond: 3,
+    }).initialize();
+    const start = Date.now();
+    send
+      .mockImplementationOnce(async () =>
+        Response.json({
+          data: { remaining: 0, updated_at: "2026-03-01T09:00:00Z" },
+        }),
+      )
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        return Response.json({}, { status, headers: { "Retry-After": "7" } });
+      })
+      .mockImplementationOnce(async () => {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 60);
+        });
+        return usage(3);
+      });
+    const done = sdk.getUsageBulk(ids, { ...force, concurrency: 4 });
+    await jest.advanceTimersByTimeAsync(1000);
+    const { results } = await done;
+    expect(results.map((r) => r.id)).toEqual(ids);
+    expect(results[0].data).toEqual({
+      remaining: 0,
+      updated_at: "2026-03-01T09:00:00Z",
+    });
+    expect(results[1].error).toMatchObject({
+      code: "USAGE_REQUEST_FAILED",
+      statusCode: status,
+      retryAt: start + 7020,
+    });
+    expect(results[2].data).toEqual({ remaining: 3 });
+    for (const item of results.slice(3)) {
+      expect(item.error).toBeInstanceOf(UsageError);
+      expect(item.error).toMatchObject({
+        code: "USAGE_DEFERRED",
+        retryAt: start + 7020,
+      });
+    }
+    const next = await sdk.getUsageBulk([ids[9]], force);
+    expect(next.results[0].error.code).toBe("USAGE_DEFERRED");
+    expect(send).toHaveBeenCalledTimes(4);
+    await jest.advanceTimersByTimeAsync(6020);
+    expect((await sdk.getUsageBulk([ids[9]], force)).results[0].ok).toBe(true);
+    expect(send).toHaveBeenCalledTimes(5);
+  },
+);
+
+test.each([91000, 101000])(
+  "auth cooldown after %i ms defers every unsent ID even during early refresh",
+  async (elapsed) => {
+    clock();
+    const sdk = await new Airalo(config("hold" + elapsed)).initialize();
+    jest.advanceTimersByTime(elapsed);
+    send.mockResolvedValueOnce(
+      Response.json({}, { status: 429, headers: { "Retry-After": "17" } }),
+    );
+    const retryAt = Date.now() + 17000;
+    const { results } = await sdk.getUsageBulk(ids, {
+      ...force,
+      concurrency: 3,
+    });
+    expect(results).toHaveLength(ids.length);
+    for (const item of results)
+      expect(item.error).toMatchObject({ code: "USAGE_DEFERRED", retryAt });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls.every(([url]) => url.endsWith("/token"))).toBe(true);
+    if (elapsed === 91000) {
+      await sdk.getSimUsage(ids[0]);
+      expect(send).toHaveBeenCalledTimes(3);
+    }
+  },
+);
+
+test("a single-card 429 pauses new batches across ICCIDs without blocking legacy reads", async () => {
+  clock();
+  const sdk = await new Airalo(config("single429")).initialize();
+  send.mockResolvedValueOnce(Response.json({}, { status: 429 }));
+  await expect(sdk.getSimUsage(ids[0])).rejects.toMatchObject({
+    statusCode: 429,
+  });
+  const { results } = await sdk.getUsageBulk(ids.slice(1), force);
+  expect(
+    results.every(
+      (r) =>
+        r.error.code === "USAGE_DEFERRED" &&
+        r.error.retryAt === Date.now() + 60000,
+    ),
+  ).toBe(true);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect((await sdk.getSimUsageBulk([ids[1]]))[ids[1]]).toEqual({
+    remaining: 0,
+  });
+});
