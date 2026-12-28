@@ -86,6 +86,7 @@ class Config {
     }
 
     for (const [name, min, max] of [
+      ["tokenTimeoutSeconds", 1, 2147483],
       ["tokenCacheRecheckSeconds", 0, 86400],
       ["tokenRefreshSeconds", 0, 86400],
       ["tokenCacheTimeoutMs", 1, 2147483647],
@@ -98,6 +99,11 @@ class Config {
       )
         throw new AiraloException("Invalid " + name);
     }
+    if (
+      this.data.authSignal != null &&
+      !(this.data.authSignal instanceof AbortSignal)
+    )
+      throw new AiraloException("Invalid authSignal");
     const cache = this.data.tokenCache;
     if (
       cache &&

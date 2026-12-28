@@ -433,3 +433,114 @@ test("cancelled adapter read preserves the original abort and permits immediate 
   await sdk.initialize();
   expect(send).toHaveBeenCalledTimes(1);
 });
+
+test.each([20, 2])(
+  "OAuth I/O ends after %i seconds even with a 300 second catalog timeout",
+  async (seconds) => {
+    jest.useFakeTimers();
+    const db = storage();
+    const send = jest.spyOn(global, "fetch").mockImplementation(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 31000);
+      });
+      return token("late");
+    });
+    const options = {
+      ...config,
+      client_id: "deadline" + seconds,
+      tokenCache: db.adapter(),
+      timeoutSeconds: 300,
+    };
+    if (seconds !== 20) options.tokenTimeoutSeconds = seconds;
+    const result = expect(
+      new Airalo(options).initialize(),
+    ).rejects.toMatchObject({
+      code: "ETIMEDOUT",
+      businessRequestDispatched: false,
+    });
+    await jest.advanceTimersByTimeAsync(seconds * 1000 - 1);
+    const { signal } = send.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
+    await result;
+    expect(signal.aborted).toBe(true);
+    await jest.advanceTimersByTimeAsync(31000);
+    expect([...db.rows.values()]).toEqual([{ retryAt: expect.any(Number) }]);
+  },
+);
+
+test.each(["adapter", "maintenance"])(
+  "%s abort reaches token fetch and prevents a late commit",
+  async (mode) => {
+    jest.useFakeTimers();
+    const db = storage();
+    const controller = new AbortController();
+    const reason = Object.assign(new Error("paused"), {
+      code: "MAINTENANCE_DISPATCH_STOPPED",
+    });
+    const send = jest.spyOn(global, "fetch").mockImplementation(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 3000);
+      });
+      return token("late");
+    });
+    const sdk = new Airalo({
+      ...config,
+      client_id: mode,
+      tokenCache: db.adapter(),
+      authSignal: controller.signal,
+      tokenCacheTimeoutMs: 500,
+    });
+    const pending = sdk.initialize();
+    const result =
+      mode === "adapter"
+        ? expect(pending).rejects.toMatchObject({ code: "AUTH_CACHE" })
+        : expect(pending).rejects.toBe(reason);
+    await jest.advanceTimersByTimeAsync(100);
+    const { signal } = send.mock.calls[0][1];
+    expect(signal.aborted).toBe(false);
+    if (mode === "maintenance") controller.abort(reason);
+    await jest.advanceTimersByTimeAsync(400);
+    await result;
+    expect(signal.aborted).toBe(true);
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(db.rows.size).toBe(0);
+    expect(sdk.token).toBeUndefined();
+  },
+);
+
+test("lost lock cancels pending OAuth even before the SDK adapter deadline", async () => {
+  jest.useFakeTimers();
+  let completed = false;
+  const tokenCache = {
+    async read() {
+      return null;
+    },
+    update(key, change) {
+      return Promise.race([
+        change(null).then(() => {
+          completed = true;
+        }),
+        new Promise((resolve, reject) => {
+          setTimeout(() => {
+            reject(new Error("lost lock"));
+          }, 100);
+        }),
+      ]);
+    },
+  };
+  const send = jest.spyOn(global, "fetch").mockImplementation(async () => {
+    await new Promise((resolve) => {
+      setTimeout(resolve, 1000);
+    });
+    return token("late");
+  });
+  const result = expect(
+    new Airalo({ ...config, client_id: "lost", tokenCache }).initialize(),
+  ).rejects.toMatchObject({ code: "AUTH_CACHE" });
+  await jest.advanceTimersByTimeAsync(100);
+  await result;
+  expect(send.mock.calls[0][1].signal.aborted).toBe(true);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(completed).toBe(false);
+});

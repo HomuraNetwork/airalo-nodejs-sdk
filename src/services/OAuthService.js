@@ -1,3 +1,4 @@
+const deadline = require("../core/Deadline");
 const { createHash } = require("node:crypto");
 const AiraloException = require("../exceptions/AiraloException");
 const API_CONSTANTS = require("../constants/ApiConstants");
@@ -76,9 +77,15 @@ class OAuthService {
 
   async getAccessToken() {
     try {
-      return await this.acquire();
+      const token = await this.acquire();
+      this.config.get("authSignal")?.throwIfAborted();
+      return token;
     } catch (error) {
-      if (!interrupted(error) && Object.isExtensible(error)) {
+      if (
+        !this.config.get("authSignal")?.aborted &&
+        !interrupted(error) &&
+        Object.isExtensible(error)
+      ) {
         error.phase = "authentication";
         error.businessRequestDispatched = false;
       }
@@ -87,6 +94,7 @@ class OAuthService {
   }
 
   async acquire() {
+    this.config.get("authSignal")?.throwIfAborted();
     const state = this.session();
     if (state.pending) return state.pending;
     if (state.failure?.retryAt > Date.now()) {
@@ -130,26 +138,21 @@ class OAuthService {
     ).unref();
   }
 
-  async access(work) {
-    const controller = new AbortController();
-    let timer;
+  async access(work, parent = this.config.get("authSignal")) {
+    const scope = deadline(
+      parent,
+      this.config.get("tokenCacheTimeoutMs", 130000),
+    );
     try {
-      return validateRecord(
-        await Promise.race([
-          work(controller.signal),
-          new Promise((resolve, reject) => {
-            timer = setTimeout(
-              () => {
-                controller.abort();
-                reject(new Error("Timeout"));
-              },
-              this.config.get("tokenCacheTimeoutMs", 130000),
-            );
-          }),
-        ]),
-      );
+      const result = await scope.run(work);
+      scope.signal.throwIfAborted();
+      return validateRecord(result);
     } catch (cause) {
-      if (!controller.signal.aborted && interrupted(cause)) throw cause;
+      // An adapter can lose its lock while its callback is still in fetch.
+      const timedOut = scope.signal.aborted;
+      scope.cancel();
+      parent?.throwIfAborted();
+      if (!timedOut && interrupted(cause)) throw cause;
       const error = Object.assign(
         new AiraloException("Token cache unavailable"),
         { code: "AUTH_CACHE", retryAt: Date.now() + 60000 },
@@ -159,7 +162,7 @@ class OAuthService {
       state.allowFallback = false;
       throw error;
     } finally {
-      clearTimeout(timer);
+      scope.close();
     }
   }
 
@@ -167,18 +170,20 @@ class OAuthService {
     const { adapter, key } = this;
     let failure;
     const refresh = async (entry, signal) => {
+      signal?.throwIfAborted();
       if (
         entry?.retryAt > Date.now() ||
         (this.usable(entry) && entry.refreshAt > Date.now())
       )
         return entry;
-      signal?.throwIfAborted();
       try {
         const next = await this.authenticate(signal);
+        signal?.throwIfAborted();
         if (!this.usable(next))
           throw new AiraloException("Expired or rejected access token");
         return next;
       } catch (error) {
+        signal?.throwIfAborted();
         if (interrupted(error)) throw error;
         failure = error;
         const status = error.statusCode;
@@ -231,7 +236,7 @@ class OAuthService {
           ),
         );
       state.checkedAt = checkedAt;
-    } else entry = await refresh(entry);
+    } else entry = await refresh(entry, this.config.get("authSignal"));
     state.entry = entry;
     if (this.usable(entry)) return entry.token;
     if (failure) throw failure;
@@ -259,12 +264,14 @@ class OAuthService {
     state.entry = remove(state.entry);
     this.scheduleCleanup(state);
     if (this.adapter)
-      await this.access((signal) =>
-        this.adapter.update(
-          this.key,
-          async (entry) => remove(validateRecord(entry)),
-          signal,
-        ),
+      await this.access(
+        (signal) =>
+          this.adapter.update(
+            this.key,
+            async (entry) => remove(validateRecord(entry)),
+            signal,
+          ),
+        null,
       );
   }
 

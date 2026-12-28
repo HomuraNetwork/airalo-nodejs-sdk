@@ -1,3 +1,5 @@
+const deadline = require("./Deadline");
+const { TOKEN_TIMEOUT_SECONDS } = require("../constants/SdkConstants");
 const { ENDPOINTS } = require("../constants/ApiConstants");
 const waitForCapacity = require("./RateLimit");
 const querystring = require("querystring");
@@ -57,7 +59,7 @@ class HttpClient {
       this.oauth &&
       path &&
       path !== ENDPOINTS.TOKEN;
-    let token, signal, response, payload;
+    let token, signal, response, payload, io;
     const ready = async () => {
       authSignal?.throwIfAborted();
       if (checkReady) await checkReady();
@@ -85,14 +87,23 @@ class HttpClient {
       : null;
     const dispatch = () => {
       authSignal?.throwIfAborted();
+      const send = (signal) =>
+        fetch(url, {
+          method,
+          body,
+          headers: { ...requestHeaders, ...headers },
+          redirect: "error",
+          signal,
+        });
+      if (path === ENDPOINTS.TOKEN) {
+        const timeout =
+          this.config.get("tokenTimeoutSeconds", TOKEN_TIMEOUT_SECONDS) * 1000;
+        io = deadline(authSignal, Math.min(timeout, this.timeout));
+        ({ signal } = io);
+        return io.run(send);
+      }
       signal = AbortSignal.timeout(this.timeout);
-      return fetch(url, {
-        method,
-        body,
-        headers: { ...requestHeaders, ...headers },
-        redirect: "error",
-        signal,
-      });
+      return send(signal);
     };
     let retryAt;
     try {
@@ -123,8 +134,10 @@ class HttpClient {
         if (path) backoff(bucket, retryAt);
       }
       if (method !== "HEAD" && response.status !== 204)
-        payload = await response.json();
+        payload = await (io ? io.run(() => response.json()) : response.json());
+      if (io) signal.throwIfAborted();
     } catch (error) {
+      authSignal?.throwIfAborted();
       if (signal?.aborted && !retryAt && response?.status !== 401)
         throw Object.assign(new AiraloException("Request timed out"), {
           code: "ETIMEDOUT",
@@ -135,6 +148,8 @@ class HttpClient {
         ...(retryAt ? { retryAt } : {}),
         providerCode: "invalid_response",
       });
+    } finally {
+      io?.close();
     }
     if (
       !response.ok ||

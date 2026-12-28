@@ -31,6 +31,10 @@ declare module "@homuranetwork/airalo-sdk" {
     tokenCache?: TokenCache;
     /** Local positive cache in seconds. Defaults to 30. Zero rechecks every time. */
     tokenCacheRecheckSeconds?: number;
+    /** Cancels token acquisition and its shared adapter transaction. */
+    authSignal?: AbortSignal;
+    /** OAuth I/O only, default 20 seconds, also bounded by timeoutSeconds. */
+    tokenTimeoutSeconds?: number;
     tokenCacheTimeoutMs?: number;
     tokenRefreshSeconds?: number;
     pibPerSecond?: number;
