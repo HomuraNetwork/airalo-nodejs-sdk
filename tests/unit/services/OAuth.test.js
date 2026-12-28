@@ -1,164 +1,99 @@
-const OAuthService = require("../../../src/services/OAuthService");
-const Cached = require("../../../src/helpers/Cached");
-const Crypt = require("../../../src/helpers/Crypt");
-const API_CONSTANTS = require("../../../src/constants/ApiConstants");
+const { Airalo, AiraloStatic, Cached } = require("../../..");
+const config = { client_id: "alpha", client_secret: "secret" };
+const auth = (token, expires_in = 86400) =>
+  Response.json({ data: { access_token: token, expires_in } });
+const order = () => Response.json({ data: { id: 1 } });
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
 
-// Mock helpers
-jest.mock("../../../src/helpers/Cached");
-jest.mock("../../../src/helpers/Crypt");
+test("instances share authentication in memory and refresh before expiry", async () => {
+  jest.useFakeTimers();
+  const disk = jest.spyOn(Cached, "get");
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockResolvedValueOnce(auth("old", 100))
+    .mockResolvedValueOnce(auth("fresh"))
+    .mockImplementation(async () => order());
+  const [a, b] = await Promise.all([
+    new Airalo(config).initialize(),
+    new Airalo(config).initialize(),
+  ]);
+  expect(send).toHaveBeenCalledTimes(1);
+  jest.advanceTimersByTime(91000);
+  await Promise.all([a.getOrder(1), b.getOrder(1)]);
+  expect(send).toHaveBeenCalledTimes(4);
+  for (const [, opts] of send.mock.calls.slice(2))
+    expect(opts.headers.Authorization).toBe("Bearer fresh");
+  expect(disk).not.toHaveBeenCalled();
+});
 
-describe("OAuthService", () => {
-  let mockConfig;
-  let mockHttpClient;
-  let mockSignature;
-  let oauthService;
-  let cachedValue = null;
+test("static account switches replace services and a failed switch disables dispatch", async () => {
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockResolvedValueOnce(auth("first"))
+    .mockResolvedValueOnce(order())
+    .mockResolvedValueOnce(auth("second"))
+    .mockResolvedValueOnce(order())
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  await AiraloStatic.init({ ...config, client_id: "first" });
+  await AiraloStatic.getOrder(1);
+  await AiraloStatic.init({ ...config, client_id: "second" });
+  await AiraloStatic.getOrder(1);
+  expect(send.mock.calls[1][1].headers.Authorization).toBe("Bearer first");
+  expect(send.mock.calls[3][1].headers.Authorization).toBe("Bearer second");
+  await expect(
+    AiraloStatic.init({ ...config, client_id: "third" }),
+  ).rejects.toMatchObject({ statusCode: 401 });
+  await expect(AiraloStatic.order("pkg", 1)).rejects.toThrow("not initialized");
+  expect(send).toHaveBeenCalledTimes(5);
+});
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-
-    mockConfig = {
-      getCredentials: () => ({
-        client_id: "test-id",
-        client_secret: "test-secret",
-      }),
-      getUrl: () => "https://api.test.com",
-    };
-
-    mockHttpClient = {
-      setHeaders: jest.fn().mockReturnThis(),
-      post: jest.fn(),
-    };
-
-    mockSignature = {
-      getSignature: jest.fn(() => "test-signature"),
-    };
-
-    Cached.get.mockImplementation(async (fn) => {
-      if (cachedValue) return cachedValue;
-      cachedValue = await fn();
-      return cachedValue;
-    });
-
-    Crypt.encrypt.mockImplementation(
-      (val, key) => `encrypted_${val}_with_${key}`,
-    );
-    Crypt.decrypt.mockImplementation((val, key) =>
-      val.replace(`encrypted_`, "").replace(`_with_${key}`, ""),
-    );
-
-    oauthService = new OAuthService(mockConfig, mockHttpClient, mockSignature);
-    oauthService.getEncryptionKey = jest.fn(() => "test-key");
+test("a 401 invalidates only the current token and never replays a write", async () => {
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockResolvedValueOnce(auth("expired"))
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+    .mockResolvedValueOnce(auth("new"))
+    .mockResolvedValueOnce(order());
+  const client = await new Airalo({
+    ...config,
+    client_id: "revoked",
+  }).initialize();
+  await expect(client.order("pkg", 1)).rejects.toMatchObject({
+    statusCode: 401,
   });
+  expect(send).toHaveBeenCalledTimes(2);
+  await client.getOrder(1);
+  expect(send.mock.calls[3][1].headers.Authorization).toBe("Bearer new");
+});
 
-  afterEach(() => {
-    cachedValue = null;
+test("invalid tokens are never cached", async () => {
+  const client = new Airalo({ ...config, client_id: "missing" });
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockResolvedValueOnce(Response.json({ data: {} }))
+    .mockResolvedValueOnce(auth("ok"));
+  await expect(client.initialize()).rejects.toThrow("Access token not found");
+  await client.initialize();
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
+test("an older initialization cannot overwrite a more recent account", async () => {
+  let resolveFirst;
+  const firstResponse = new Promise((resolve) => {
+    resolveFirst = resolve;
   });
-
-  test("should get access token successfully", async () => {
-    mockHttpClient.post.mockResolvedValue({
-      data: { access_token: "test-token" },
-    });
-
-    const token = await oauthService.getAccessToken();
-
-    expect(token).toBe("test-token");
-    expect(mockHttpClient.setHeaders).toHaveBeenCalledWith([
-      "airalo-signature: test-signature",
-    ]);
-    expect(mockHttpClient.post).toHaveBeenCalledWith(
-      "https://api.test.com" + API_CONSTANTS.ENDPOINTS.TOKEN,
-      {
-        client_id: "test-id",
-        client_secret: "test-secret",
-        grant_type: "client_credentials",
-      },
-    );
-  });
-
-  test("should retry on failure and succeed", async () => {
-    mockHttpClient.post
-      .mockRejectedValueOnce(new Error("Network error"))
-      .mockResolvedValueOnce({
-        data: { access_token: "test-token" },
-      });
-
-    const token = await oauthService.getAccessToken();
-
-    expect(token).toBe("test-token");
-    expect(mockHttpClient.post).toHaveBeenCalledTimes(2);
-  });
-
-  test("should throw after max retries", async () => {
-    mockHttpClient.post.mockRejectedValue(new Error("Network error"));
-
-    await expect(oauthService.getAccessToken()).rejects.toThrow(
-      "Failed to get access token: Network error",
-    );
-    expect(mockHttpClient.post).toHaveBeenCalledTimes(OAuthService.RETRY_LIMIT);
-  });
-
-  test("should throw when response has no access token", async () => {
-    mockHttpClient.post.mockResolvedValue({ data: {} });
-
-    await expect(oauthService.getAccessToken()).rejects.toThrow(
-      "Access token not found in response",
-    );
-  });
-
-  test("should use caching for subsequent calls", async () => {
-    mockHttpClient.post.mockResolvedValue({
-      data: { access_token: "test-token" },
-    });
-
-    const token1 = await oauthService.getAccessToken();
-    const token2 = await oauthService.getAccessToken();
-
-    expect(token1).toBe("test-token");
-    expect(token2).toBe("test-token");
-    expect(mockHttpClient.post).toHaveBeenCalledTimes(1);
-    expect(Cached.get).toHaveBeenCalledTimes(2);
-  });
-
-  test("should use encryption for token storage", async () => {
-    const expectedToken = "test-token";
-    mockHttpClient.post.mockResolvedValue({
-      data: { access_token: expectedToken },
-    });
-
-    const token = await oauthService.getAccessToken();
-
-    expect(token).toBe(expectedToken);
-    expect(Crypt.encrypt).toHaveBeenCalledWith(expectedToken, "test-key");
-    expect(Crypt.decrypt).toHaveBeenCalledWith(
-      `encrypted_${expectedToken}_with_test-key`,
-      "test-key",
-    );
-  });
-
-  test("should construct correct cache key", async () => {
-    mockHttpClient.post.mockResolvedValue({
-      data: { access_token: "test-token" },
-    });
-
-    await oauthService.getAccessToken();
-
-    expect(Cached.get).toHaveBeenCalledWith(
-      expect.any(Function),
-      expect.stringContaining(OAuthService.CACHE_NAME),
-    );
-  });
-
-  test("should delay between retries", async () => {
-    mockHttpClient.post
-      .mockRejectedValueOnce(new Error("Network error"))
-      .mockResolvedValueOnce({
-        data: { access_token: "test-token" },
-      });
-
-    const token = await oauthService.getAccessToken();
-
-    expect(token).toBe("test-token");
-    expect(mockHttpClient.post).toHaveBeenCalledTimes(2);
-  });
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockReturnValueOnce(firstResponse)
+    .mockResolvedValueOnce(auth("latest"))
+    .mockResolvedValueOnce(order());
+  const first = AiraloStatic.init({ ...config, client_id: "slow" });
+  await AiraloStatic.init({ ...config, client_id: "fast" });
+  resolveFirst(auth("stale"));
+  await expect(first).rejects.toThrow("superseded");
+  await AiraloStatic.getOrder(1);
+  expect(send.mock.lastCall[1].headers.Authorization).toBe("Bearer latest");
 });

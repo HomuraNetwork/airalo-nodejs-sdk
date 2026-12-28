@@ -5,6 +5,7 @@ const iccid = "8900000000000000001";
 const url = "https://example.invalid/api/webhooks/airalo";
 let send, sdk;
 beforeEach(async () => {
+  jest.spyOn(OAuthService.prototype, "current").mockReturnValue(true);
   jest
     .spyOn(OAuthService.prototype, "getAccessToken")
     .mockResolvedValue("test");

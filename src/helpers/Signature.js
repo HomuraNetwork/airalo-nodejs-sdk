@@ -13,13 +13,14 @@ class Signature {
   }
 
   checkSignature(hash = null, payload = null) {
-    if (!hash || !payload) return false;
-
-    const preparedPayload = this.preparePayload(payload);
-    if (!preparedPayload) return false;
-
+    if (
+      typeof hash !== "string" ||
+      !/^[0-9a-f]{128}$/.test(hash) ||
+      !(typeof payload === "string" || payload instanceof Uint8Array)
+    )
+      return false;
     return crypto.timingSafeEqual(
-      Buffer.from(this.signData(preparedPayload)),
+      Buffer.from(this.signData(payload)),
       Buffer.from(hash),
     );
   }

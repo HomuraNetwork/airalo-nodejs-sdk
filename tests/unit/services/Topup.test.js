@@ -62,11 +62,11 @@ describe("TopupService", () => {
       client_id: "test-id",
       client_secret: "test-secret",
     });
-    AiraloStatic.topupService = topupService;
+    AiraloStatic.instance.services.topup = topupService;
   });
 
   afterEach(() => {
-    AiraloStatic.pool = {};
+    AiraloStatic.instance = null;
   });
 
   test("should create topup successfully", async () => {

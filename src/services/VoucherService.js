@@ -48,9 +48,7 @@ class VoucherService {
 
   _validateVoucher(payload) {
     if (!payload.amount || payload.amount === "" || payload.amount < 1) {
-      throw new AiraloException(
-        `The amount is required, payload: ${JSON.stringify(payload)}`,
-      );
+      throw new AiraloException("The amount is required");
     }
 
     if (payload.amount > SdkConstants.VOUCHER_MAX_NUM) {
@@ -86,9 +84,7 @@ class VoucherService {
     }
 
     if (!payload.quantity || payload.quantity === "" || payload.quantity < 1) {
-      throw new AiraloException(
-        `The quantity is required, payload: ${JSON.stringify(payload)}`,
-      );
+      throw new AiraloException("The quantity is required");
     }
 
     if (payload.quantity > SdkConstants.VOUCHER_MAX_QUANTITY) {
@@ -100,27 +96,21 @@ class VoucherService {
 
   _validateEsimVoucher(payload) {
     if (!payload.vouchers || payload.vouchers.length === 0) {
-      throw new AiraloException(
-        `vouchers field is required, payload: ${JSON.stringify(payload)}`,
-      );
+      throw new AiraloException("vouchers field is required");
     }
 
     if (!Array.isArray(payload.vouchers)) {
-      throw new AiraloException(
-        `vouchers field should be an array, payload: ${JSON.stringify(payload)}`,
-      );
+      throw new AiraloException("vouchers field should be an array");
     }
 
     payload.vouchers.forEach((voucher) => {
       if (!voucher.package_id) {
-        throw new AiraloException(
-          `The vouchers.package_id is required, payload: ${JSON.stringify(payload)}`,
-        );
+        throw new AiraloException("The vouchers.package_id is required");
       }
 
       if (!voucher.quantity) {
         throw new AiraloException(
-          `The vouchers.quantity is required and should be greater than 0, payload: ${JSON.stringify(payload)}`,
+          "The vouchers.quantity is required and should be greater than 0",
         );
       }
 

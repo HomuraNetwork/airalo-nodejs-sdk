@@ -54,11 +54,11 @@ describe("OrderService", () => {
       client_id: "test-id",
       client_secret: "test-secret",
     });
-    AiraloStatic.orderService = orderService;
+    AiraloStatic.instance.services.order = orderService;
   });
 
   afterEach(() => {
-    AiraloStatic.pool = {};
+    AiraloStatic.instance = null;
   });
 
   test("should create order successfully", async () => {

@@ -40,7 +40,13 @@ class Config {
   }
 
   getHttpHeaders() {
-    return [...Config.DEFAULT_HEADERS, ...(this.data.http_headers ?? [])];
+    const headers = this.data.http_headers ?? [];
+    const language = headers.some((header) =>
+      /^accept-language\s*:/i.test(header.trim()),
+    )
+      ? []
+      : ["Accept-Language: en"];
+    return [...Config.DEFAULT_HEADERS, ...language, ...headers];
   }
 
   validate(data) {
@@ -50,7 +56,9 @@ class Config {
 
     try {
       this.data =
-        typeof data !== "object" ? JSON.parse(JSON.stringify(data)) : data;
+        typeof data !== "object"
+          ? JSON.parse(JSON.stringify(data))
+          : { ...data };
     } catch (error) {
       throw new AiraloException(
         `Invalid config data provided, error: ${error.message}`,
@@ -68,7 +76,7 @@ class Config {
     for (const key of Config.MANDATORY_CONFIG_KEYS) {
       if (
         !configKeys.includes(key) ||
-        !this.data[key] ||
+        typeof this.data[key] !== "string" ||
         this.data[key].trim() === ""
       ) {
         throw new AiraloException(
@@ -77,6 +85,32 @@ class Config {
       }
     }
 
+    for (const [name, min, max] of [
+      ["tokenTimeoutSeconds", 1, 2147483],
+      ["tokenCacheRecheckSeconds", 0, 86400],
+      ["tokenRefreshSeconds", 0, 86400],
+      ["tokenCacheTimeoutMs", 1, 2147483647],
+      ["usagePerSecond", 1, SDK_CONSTANTS.USAGE_PER_SECOND],
+      ["pibPerSecond", 1, 60],
+    ]) {
+      const value = this.data[name];
+      if (
+        value !== undefined &&
+        (!Number.isSafeInteger(value) || value < min || value > max)
+      )
+        throw new AiraloException("Invalid " + name);
+    }
+    if (
+      this.data.authSignal != null &&
+      !(this.data.authSignal instanceof AbortSignal)
+    )
+      throw new AiraloException("Invalid authSignal");
+    const cache = this.data.tokenCache;
+    if (
+      cache &&
+      (typeof cache.read !== "function" || typeof cache.update !== "function")
+    )
+      throw new AiraloException("Invalid tokenCache");
     this.data.env = "production";
 
     if (this.data.http_headers !== undefined) {

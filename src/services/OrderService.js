@@ -4,10 +4,27 @@ const API_CONSTANTS = require("../constants/ApiConstants");
 const SDK_CONSTANTS = require("../constants/SdkConstants");
 
 class OrderService {
-  async getOrders({ description, iccid, page = 1 } = {}) {
+  async getOrders({
+    description,
+    iccid,
+    page = 1,
+    code,
+    status,
+    createdAt,
+    limit,
+  } = {}) {
     if (
-      typeof description !== "string" ||
-      !description.trim() ||
+      [code, description].some(
+        (value) =>
+          value !== undefined && (typeof value !== "string" || !value.trim()),
+      ) ||
+      (status !== undefined &&
+        !["completed", "failed", "partially_refunded", "refunded"].includes(
+          status,
+        )) ||
+      (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) ||
+      (createdAt !== undefined &&
+        !/^\d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/.test(createdAt)) ||
       !Number.isSafeInteger(page) ||
       page < 1 ||
       (iccid !== undefined && !/^\d{15,22}$/.test(iccid))
@@ -17,7 +34,11 @@ class OrderService {
       .setHeaders([`Authorization: Bearer ${this.accessToken}`])
       .get(this.config.getUrl() + API_CONSTANTS.ENDPOINTS.ORDERS_SLUG, {
         include: "sims,status",
-        "filter[description]": description,
+        ...(description && { "filter[description]": description }),
+        ...(code && { "filter[code]": code }),
+        ...(status && { "filter[order_status]": status }),
+        ...(createdAt && { "filter[created_at]": createdAt }),
+        ...(limit && { limit }),
         ...(iccid ? { "filter[iccid]": iccid } : {}),
         page,
       });
@@ -108,38 +129,9 @@ class OrderService {
   }
 
   async createOrderBulk(packages, description = null) {
-    this.validateBulkOrder(packages);
-
-    const orderPromises = Object.entries(packages).map(
-      ([packageId, quantity]) => {
-        const payload = {
-          package_id: packageId,
-          quantity,
-          type: "sim",
-          description:
-            description ?? "Bulk order placed via Airalo Node.js SDK",
-        };
-
-        this.validateOrder(payload);
-
-        return this.httpClient
-          .setHeaders(this.getHeaders(payload))
-          .post(
-            `${this.config.getUrl()}${API_CONSTANTS.ENDPOINTS.ORDERS_SLUG}`,
-            payload,
-          )
-          .then((response) => ({ [packageId]: response }))
-          .catch((error) => ({
-            [packageId]: {
-              data: { error: error.message },
-              meta: { message: "error" },
-            },
-          }));
-      },
+    return this.submitBulk(packages, description, (payload) =>
+      this.createOrder(payload),
     );
-
-    const responses = await Promise.all(orderPromises);
-    return responses.reduce((acc, curr) => ({ ...acc, ...curr }), {});
   }
 
   async createOrderBulkWithEmailSimShare(
@@ -147,81 +139,60 @@ class OrderService {
     esimCloud,
     description = null,
   ) {
-    this.validateBulkOrder(packages);
     this.validateCloudSimShare(esimCloud);
-
-    const orderPromises = Object.entries(packages).map(
-      ([packageId, quantity]) => {
-        const payload = {
-          package_id: packageId,
-          quantity,
-          type: "sim",
-          description:
-            description ?? "Bulk order placed via Airalo Node.js SDK",
-          to_email: esimCloud.to_email,
-          sharing_option: esimCloud.sharing_option,
-        };
-
-        if (esimCloud.copy_address) {
-          payload.copy_address = esimCloud.copy_address;
-        }
-
-        this.validateOrder(payload);
-
-        return this.httpClient
-          .setHeaders(this.getHeaders(payload))
-          .post(
-            `${this.config.getUrl()}${API_CONSTANTS.ENDPOINTS.ORDERS_SLUG}`,
-            payload,
-          )
-          .then((response) => ({ [packageId]: response }))
-          .catch((error) => ({
-            [packageId]: {
-              data: { error: error.message },
-              meta: { message: "error" },
-            },
-          }));
-      },
+    return this.submitBulk(packages, description, (payload) =>
+      this.createOrderWithEmailSimShare(payload, esimCloud),
     );
-
-    const responses = await Promise.all(orderPromises);
-    return responses.reduce((acc, curr) => ({ ...acc, ...curr }), {});
   }
 
   async createOrderAsyncBulk(packages, webhookUrl = null, description = null) {
+    return this.submitBulk(packages, description, (payload) =>
+      this.createOrderAsync({ ...payload, webhook_url: webhookUrl }),
+    );
+  }
+
+  async submitBulk(packages, description, send) {
     this.validateBulkOrder(packages);
-
-    const orderPromises = Object.entries(packages).map(
-      ([packageId, quantity]) => {
-        const payload = {
-          package_id: packageId,
-          quantity,
-          type: "sim",
-          description:
-            description ?? "Bulk order placed via Airalo Node.js SDK",
-          webhook_url: webhookUrl,
-        };
-
-        this.validateOrder(payload);
-
-        return this.httpClient
-          .setHeaders(this.getHeaders(payload))
-          .post(
-            `${this.config.getUrl()}${API_CONSTANTS.ENDPOINTS.ASYNC_ORDERS_SLUG}`,
-            payload,
-          )
-          .then((response) => ({ [packageId]: response }))
-          .catch((error) => ({
-            [packageId]: {
-              data: { error: error.message },
+    // Validate the entire batch before making any irreversible request.
+    const payloads = Object.entries(packages).map(([package_id, quantity]) => {
+      const payload = {
+        package_id,
+        quantity,
+        type: "sim",
+        description: description ?? "Bulk order placed via Airalo Node.js SDK",
+      };
+      this.validateOrder(payload);
+      return payload;
+    });
+    const results = await Promise.all(
+      payloads.map(async (payload) => {
+        try {
+          return [payload.package_id, await send(payload)];
+        } catch (error) {
+          const {
+            message,
+            statusCode,
+            providerCode,
+            code,
+            requiresOrderLookup,
+          } = error;
+          return [
+            payload.package_id,
+            {
+              data: {
+                error: message,
+                statusCode,
+                providerCode,
+                code,
+                requiresOrderLookup,
+              },
               meta: { message: "error" },
             },
-          }));
-      },
+          ];
+        }
+      }),
     );
-
-    const responses = await Promise.all(orderPromises);
-    return responses.reduce((acc, curr) => ({ ...acc, ...curr }), {});
+    return Object.fromEntries(results);
   }
 
   getHeaders(payload) {
@@ -233,16 +204,12 @@ class OrderService {
   }
 
   validateOrder(payload) {
-    if (!payload.package_id || payload.package_id === "") {
-      throw new AiraloException(
-        `The package_id is required, payload: ${JSON.stringify(payload)}`,
-      );
+    if (typeof payload.package_id !== "string" || !payload.package_id.trim()) {
+      throw new AiraloException("The package_id is required");
     }
 
-    if (payload.quantity < 1) {
-      throw new AiraloException(
-        `The quantity is required, payload: ${JSON.stringify(payload)}`,
-      );
+    if (!Number.isSafeInteger(payload.quantity) || payload.quantity < 1) {
+      throw new AiraloException("The quantity is required");
     }
 
     if (payload.quantity > SDK_CONSTANTS.ORDER_LIMIT) {

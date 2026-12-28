@@ -12,15 +12,26 @@ class CloudSimShareValidator {
    * @throws {AiraloException} - Throws exception if validation fails
    */
   static validate(simCloudShare, requiredFields = []) {
+    if (!simCloudShare || typeof simCloudShare !== "object")
+      throw new AiraloException("Missing eSIM sharing options");
     this.checkRequiredFields(simCloudShare, requiredFields);
+    if (
+      simCloudShare.sharing_option != null &&
+      (!Array.isArray(simCloudShare.sharing_option) ||
+        !simCloudShare.sharing_option.length)
+    )
+      throw new AiraloException("Invalid sharing_option");
+    if (
+      simCloudShare.copy_address != null &&
+      !Array.isArray(simCloudShare.copy_address)
+    )
+      throw new AiraloException("Invalid copy_address");
 
     if (
       simCloudShare.to_email &&
       !this.EMAIL_REGEX.test(simCloudShare.to_email)
     ) {
-      throw new AiraloException(
-        `The to_email must be valid email address, payload: ${JSON.stringify(simCloudShare)}`,
-      );
+      throw new AiraloException("The to_email must be valid email address");
     }
 
     if (
@@ -30,7 +41,7 @@ class CloudSimShareValidator {
       for (const sharingOption of simCloudShare.sharing_option) {
         if (!this.ALLOWED_SHARING_OPTIONS.includes(sharingOption)) {
           throw new AiraloException(
-            `The sharing_option may be ${this.ALLOWED_SHARING_OPTIONS.join(" or ")} or both, payload: ${JSON.stringify(simCloudShare)}`,
+            `The sharing_option may be ${this.ALLOWED_SHARING_OPTIONS.join(" or ")} or both`,
           );
         }
       }
@@ -43,7 +54,7 @@ class CloudSimShareValidator {
       for (const eachCCemail of simCloudShare.copy_address) {
         if (!this.EMAIL_REGEX.test(eachCCemail)) {
           throw new AiraloException(
-            `The copy_address: ${eachCCemail} must be valid email address, payload: ${JSON.stringify(simCloudShare)}`,
+            "The copy_address must be valid email address",
           );
         }
       }
@@ -62,9 +73,7 @@ class CloudSimShareValidator {
   static checkRequiredFields(simCloudShare, requiredFields) {
     for (const field of requiredFields) {
       if (!simCloudShare[field]) {
-        throw new AiraloException(
-          `The ${field} is required, payload: ${JSON.stringify(simCloudShare)}`,
-        );
+        throw new AiraloException(`The ${field} is required`);
       }
     }
 

@@ -53,11 +53,11 @@ describe("VoucherService", () => {
       client_id: "test-id",
       client_secret: "test-secret",
     });
-    AiraloStatic.voucherService = voucherService;
+    AiraloStatic.instance.services.vouchers = voucherService;
   });
 
   afterEach(() => {
-    AiraloStatic.pool = {};
+    AiraloStatic.instance = null;
   });
 
   describe("Regular Vouchers", () => {
@@ -264,7 +264,7 @@ describe("VoucherService", () => {
         "not initialized",
       );
 
-      AiraloStatic.pool = {};
+      AiraloStatic.instance = null;
       await expect(AiraloStatic.voucher(5, 100, 1)).rejects.toThrow(
         "not initialized",
       );

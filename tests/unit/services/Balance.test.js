@@ -3,6 +3,7 @@ const OAuthService = require("../../../src/services/OAuthService");
 
 test("fetches fresh balances, distinguishing zero, missing accounts and malformed responses", async () => {
   const credentials = { client_id: "test", client_secret: "test" };
+  jest.spyOn(OAuthService.prototype, "current").mockReturnValue(true);
   jest
     .spyOn(OAuthService.prototype, "getAccessToken")
     .mockResolvedValue("test");

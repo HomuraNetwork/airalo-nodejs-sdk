@@ -17,6 +17,42 @@ class FutureOrderService {
     this.accessToken = accessToken;
   }
 
+  async getFutureOrders({
+    status = "pending",
+    page = 1,
+    limit,
+    fromDueDate,
+    toDueDate,
+  } = {}) {
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      !["pending", "failed", "retry"].includes(status) ||
+      (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) ||
+      [fromDueDate, toDueDate].some(
+        (value) =>
+          value !== undefined && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(value),
+      ) ||
+      (fromDueDate && toDueDate && fromDueDate > toDueDate)
+    )
+      throw new AiraloException("Invalid future order search");
+    const result = await this.httpClient
+      .setHeaders([`Authorization: Bearer ${this.accessToken}`])
+      .get(this.config.getUrl() + API_CONSTANTS.ENDPOINTS.FUTURE_ORDERS, {
+        status,
+        page,
+        ...(limit && { limit }),
+        ...(fromDueDate && { from_due_date: fromDueDate }),
+        ...(toDueDate && { to_due_date: toDueDate }),
+      });
+    if (
+      !Array.isArray(result?.data) ||
+      !Number.isSafeInteger(result.meta?.last_page)
+    )
+      throw new AiraloException("Invalid future orders");
+    return result;
+  }
+
   async createFutureOrder(payload) {
     this.validateFutureOrder(payload);
     this.validateCloudSimShare(payload);
@@ -54,15 +90,11 @@ class FutureOrderService {
 
   validateFutureOrder(payload) {
     if (!payload.package_id || payload.package_id === "") {
-      throw new AiraloException(
-        `The package_id is required, payload: ${JSON.stringify(payload)}`,
-      );
+      throw new AiraloException("The package_id is required");
     }
 
-    if (payload.quantity < 1) {
-      throw new AiraloException(
-        `The quantity is required, payload: ${JSON.stringify(payload)}`,
-      );
+    if (!Number.isSafeInteger(payload.quantity) || payload.quantity < 1) {
+      throw new AiraloException("The quantity is required");
     }
 
     if (payload.quantity > SDK_CONSTANTS.FUTURE_ORDER_LIMIT) {
@@ -73,7 +105,7 @@ class FutureOrderService {
 
     if (!payload.due_date || payload.due_date === "") {
       throw new AiraloException(
-        `The due_date is required (format: YYYY-MM-DD HH:mm), payload: ${JSON.stringify(payload)}`,
+        "The due_date is required (format: YYYY-MM-DD HH:mm)",
       );
     }
 
@@ -81,7 +113,7 @@ class FutureOrderService {
     const dateRegex = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
     if (!dateRegex.test(payload.due_date)) {
       throw new AiraloException(
-        `The due_date must be in the format YYYY-MM-DD HH:mm, payload: ${JSON.stringify(payload)}`,
+        "The due_date must be in the format YYYY-MM-DD HH:mm",
       );
     }
   }
@@ -90,14 +122,21 @@ class FutureOrderService {
     CloudSimShareValidator.validate(simCloudShare);
   }
 
-  validateCancelFutureOrder(payload) {
+  validateCancelFutureOrder({ request_ids: ids }) {
     if (
-      !payload.request_ids ||
-      !Array.isArray(payload.request_ids) ||
-      payload.request_ids.length < 1
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.length > SDK_CONSTANTS.CANCEL_FUTURE_ORDER_LIMIT ||
+      new Set(ids).size !== ids.length ||
+      ids.some(
+        (id) =>
+          typeof id !== "string" ||
+          id.length !== SDK_CONSTANTS.FUTURE_REQUEST_ID_LENGTH ||
+          !id.trim(),
+      )
     ) {
       throw new AiraloException(
-        `The request_ids is required, payload: ${JSON.stringify(payload)}`,
+        "Expected 1 to 10 unique 25-character future order IDs",
       );
     }
   }
