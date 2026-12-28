@@ -1,12 +1,10 @@
 const { describe, test, expect } = require("@jest/globals");
 const SimService = require("../../../src/services/SimService");
 const Cached = require("../../../src/helpers/Cached");
-const Crypt = require("../../../src/helpers/Crypt");
 const Airalo = require("../../../src/Airalo");
 const AiraloStatic = require("../../../src/AiraloStatic");
 
 jest.mock("../../../src/helpers/Cached");
-jest.mock("../../../src/helpers/Crypt");
 jest.mock("../../../src/services/OAuthService", () => {
   return jest.fn().mockImplementation(() => ({
     getAccessToken: jest.fn().mockResolvedValue("test-token"),
@@ -40,8 +38,6 @@ describe("SimService", () => {
       cachedValue = result;
       return result;
     });
-
-    Crypt.md5.mockImplementation((val) => "hashed_" + val);
 
     simService = new SimService(mockConfig, mockHttpClient, "test-token");
 
@@ -257,10 +253,9 @@ describe("SimService", () => {
   test("should properly construct cache key", async () => {
     await airalo.getSimUsage(validIccid);
 
-    expect(Crypt.md5).toHaveBeenCalled();
     expect(Cached.get).toHaveBeenCalledWith(
       expect.any(Function),
-      expect.stringContaining("hashed_"),
+      expect.stringMatching(/^[a-f0-9]{64}$/),
       300,
     );
   });

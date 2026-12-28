@@ -3,6 +3,18 @@ const waitForCapacity = require("./RateLimit");
 const querystring = require("querystring");
 const AiraloException = require("../exceptions/AiraloException");
 
+const cooldowns = new Map();
+function backoff(key, until) {
+  if ((cooldowns.get(key) || 0) >= until) return;
+  cooldowns.set(key, until);
+  const cleanup = () => {
+    if (cooldowns.get(key) !== until) return;
+    if (Date.now() >= until) cooldowns.delete(key);
+    else setTimeout(cleanup, Math.min(2147483647, until - Date.now())).unref();
+  };
+  cleanup();
+}
+
 class HttpClient {
   constructor(config) {
     this.config = config;
@@ -21,7 +33,10 @@ class HttpClient {
     return this;
   }
 
-  async request(url, { method, body, headers = {}, expectedStatus } = {}) {
+  async request(
+    url,
+    { method, body, headers = {}, authSignal, expectedStatus } = {},
+  ) {
     // Snapshot before awaiting. Refreshing may itself use this client.
     const fields = new Map();
     for (const header of this.requestHeaders) {
@@ -32,41 +47,92 @@ class HttpClient {
     const requestHeaders = Object.fromEntries(fields.values());
     const { checkReady, beforeRequest, client_id } = this.config.getConfig();
     const base = this.config.getUrl();
-    if (url.startsWith(base))
-      await waitForCapacity(client_id, url.slice(base.length).split("?")[0]);
-    let token;
-    if (
+
+    const path = url.startsWith(base)
+      ? url.slice(base.length).split("?")[0]
+      : "";
+    const bucket = JSON.stringify([base, client_id, path]);
+    const needsToken =
       requestHeaders.Authorization &&
       this.oauth &&
-      url.startsWith(base) &&
-      url !== base + ENDPOINTS.TOKEN
-    ) {
-      token = await this.oauth.getAccessToken();
-      requestHeaders.Authorization = "Bearer " + token;
-    }
-    if (checkReady) await checkReady();
-    beforeRequest?.();
-    const signal = AbortSignal.timeout(this.timeout);
-    let response, payload;
-    try {
-      response = await fetch(url, {
+      path &&
+      path !== ENDPOINTS.TOKEN;
+    let token, signal, response, payload;
+    const ready = async () => {
+      authSignal?.throwIfAborted();
+      if (checkReady) await checkReady();
+    };
+    const guard = () => {
+      authSignal?.throwIfAborted();
+      beforeRequest?.();
+      const until = cooldowns.get(bucket);
+      if (until > Date.now())
+        throw Object.assign(new AiraloException("Rate limited"), {
+          statusCode: 429,
+          retryAt: until,
+          code: "RATE_LIMIT",
+        });
+    };
+    await ready();
+    guard();
+    const prepare = needsToken
+      ? async () => {
+          if (!token || this.oauth.adapter || !this.oauth.current?.(token)) {
+            token = await this.oauth.getAccessToken();
+            requestHeaders.Authorization = "Bearer " + token;
+          }
+        }
+      : null;
+    const dispatch = () => {
+      authSignal?.throwIfAborted();
+      signal = AbortSignal.timeout(this.timeout);
+      return fetch(url, {
         method,
         body,
         headers: { ...requestHeaders, ...headers },
         redirect: "error",
         signal,
       });
-      if (token && response.status === 401) this.oauth.invalidate(token);
+    };
+    let retryAt;
+    try {
+      response = await waitForCapacity(client_id, path, {
+        prepare,
+        ready,
+        guard,
+        dispatch,
+        pib: this.config.get("pibPerSecond", 5),
+        valid: () => !token || !this.oauth.current || this.oauth.current(token),
+      });
+      if (token && response.status === 401)
+        try {
+          await this.oauth.invalidate(token);
+        } catch {
+          // The rejected token stays blocked locally. Preserve the original HTTP status.
+        }
+      if (response.status === 429) {
+        const raw = response.headers?.get?.("retry-after")?.trim();
+        const time =
+          raw && /^\d+$/.test(raw)
+            ? Date.now() + Number(raw) * 1000
+            : Date.parse(raw);
+        retryAt =
+          Number.isFinite(time) && time > Date.now()
+            ? time
+            : Date.now() + 60000;
+        if (path) backoff(bucket, retryAt);
+      }
       if (method !== "HEAD" && response.status !== 204)
         payload = await response.json();
     } catch (error) {
-      if (signal.aborted)
+      if (signal?.aborted && !retryAt && response?.status !== 401)
         throw Object.assign(new AiraloException("Request timed out"), {
           code: "ETIMEDOUT",
         });
       if (!response) throw error;
       throw Object.assign(new AiraloException("Invalid Airalo response"), {
         statusCode: response.status,
+        ...(retryAt ? { retryAt } : {}),
         providerCode: "invalid_response",
       });
     }
@@ -79,6 +145,7 @@ class HttpClient {
       ).slice(0, 64);
       throw Object.assign(new AiraloException("Airalo rejected the request"), {
         statusCode: response.status,
+        ...(retryAt ? { retryAt } : {}),
         providerCode,
         ...(response.status === 422 && providerCode === "83"
           ? { requiresOrderLookup: true }
@@ -94,11 +161,12 @@ class HttpClient {
     return this.request(url, { method: "GET" });
   }
 
-  async post(url, params = {}) {
+  async post(url, params = {}, authSignal = undefined) {
     const body = typeof params === "object" ? JSON.stringify(params) : params;
 
     return this.request(url, {
       method: "POST",
+      authSignal,
       body,
     });
   }

@@ -3,6 +3,15 @@ const path = require("path");
 const crypto = require("crypto");
 const SDK_CONSTANTS = require("../constants/SdkConstants");
 
+const pending = new Map();
+function cacheable(result) {
+  if (!result || result.error || result.errors || result.success === false)
+    return false;
+  const data = Object.hasOwn(result, "data") ? result.data : result;
+  return (
+    Boolean(data) && (typeof data !== "object" || Object.keys(data).length > 0)
+  );
+}
 class Cached {
   static CACHE_KEY = SDK_CONSTANTS.CACHE.KEY;
   static TTL = SDK_CONSTANTS.CACHE.TTL;
@@ -26,15 +35,26 @@ class Cached {
 
   static async get(work, cacheName, ttl = 3600) {
     const file = path.join(this.getCachePath(), this.getID(cacheName));
+    if (pending.has(file)) return pending.get(file);
+    const call = this.load(file, work, ttl);
+    pending.set(file, call);
+    try {
+      return await call;
+    } finally {
+      pending.delete(file);
+    }
+  }
+
+  static async load(file, work, ttl) {
     try {
       const { data, expiresAt } = JSON.parse(await fs.readFile(file, "utf8"));
-      if (expiresAt > Date.now()) return data;
+      if (expiresAt > Date.now() && cacheable(data)) return data;
     } catch {
       // Missing or unreadable cache entries are misses.
     }
 
     const result = typeof work === "function" ? await work() : work;
-    if (result) {
+    if (cacheable(result)) {
       try {
         await this.init();
         await fs.writeFile(

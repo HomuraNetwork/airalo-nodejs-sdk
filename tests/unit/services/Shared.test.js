@@ -1,0 +1,292 @@
+const { Airalo, Cached } = require("../../..");
+const fs = require("node:fs/promises");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const config = { client_id: "shared", client_secret: "secret" };
+const token = (access_token, expires_in = 100) =>
+  Response.json({ data: { access_token, expires_in } });
+function storage() {
+  const rows = new Map();
+  let tail = Promise.resolve();
+  return {
+    rows,
+    adapter: () => ({
+      async read(key) {
+        return rows.get(key) ?? null;
+      },
+      update(key, change, signal) {
+        const job = tail.then(async () => {
+          signal.throwIfAborted();
+          const next = await change(rows.get(key) ?? null);
+          signal.throwIfAborted();
+          rows.set(key, next);
+          return next;
+        });
+        tail = job.catch(() => {});
+        return job;
+      },
+    }),
+  };
+}
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
+test("separate adapter clients coordinate cold starts, restart and late rejection", async () => {
+  const db = storage();
+  const start = () =>
+    new Airalo({ ...config, tokenCache: db.adapter() }).initialize();
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("Unexpected fetch"))
+    .mockResolvedValueOnce(token("old"))
+    .mockResolvedValueOnce(token("new", 200000));
+  const [a, b] = await Promise.all([start(), start()]);
+  await start();
+  expect(send).toHaveBeenCalledTimes(1);
+  await a.oauth.invalidate("old");
+  await start();
+  await b.oauth.invalidate("old");
+  const latest = await start();
+  expect(latest.token).toBe("new");
+  expect(send).toHaveBeenCalledTimes(2);
+  expect([...db.rows.values()][0].expiresAt).toBeLessThanOrEqual(
+    Date.now() + 86400000,
+  );
+});
+test("early network failure permits only the remaining real lifetime", async () => {
+  jest.useFakeTimers();
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("Unexpected fetch"))
+    .mockResolvedValueOnce(token("short", 10))
+    .mockRejectedValueOnce(new TypeError("offline"))
+    .mockResolvedValueOnce(Response.json({ data: { id: 1 } }));
+  const sdk = await new Airalo({ ...config, client_id: "short" }).initialize();
+  jest.advanceTimersByTime(9100);
+  await sdk.getOrder(1);
+  expect(send.mock.lastCall[1].headers.Authorization).toBe("Bearer short");
+  jest.advanceTimersByTime(1000);
+  await expect(sdk.getOrder(1)).rejects.toMatchObject({
+    code: "AUTH_COOLDOWN",
+  });
+  expect(send).toHaveBeenCalledTimes(3);
+});
+test("429 cooldown survives restart even without JSON", async () => {
+  jest.useFakeTimers();
+  const db = storage();
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("Unexpected fetch"))
+    .mockResolvedValue(
+      new Response("", { status: 429, headers: { "Retry-After": "42" } }),
+    );
+  const start = () =>
+    new Airalo({ ...config, tokenCache: db.adapter() }).initialize();
+  const retryAt = Date.now() + 42000;
+  await expect(start()).rejects.toMatchObject({
+    code: "AUTH_RATE_LIMIT",
+    retryAt,
+  });
+  await expect(start()).rejects.toMatchObject({
+    code: "AUTH_COOLDOWN",
+    retryAt,
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+test("adapter outage fails closed and suppresses repeated attempts", async () => {
+  const send = jest.spyOn(global, "fetch").mockRejectedValue(new Error());
+  const read = jest.fn().mockRejectedValue(new Error());
+  const sdk = new Airalo({
+    ...config,
+    tokenCache: { read, update: jest.fn() },
+  });
+  for (let i = 0; i < 2; i++)
+    await expect(sdk.initialize()).rejects.toMatchObject({
+      code: "AUTH_CACHE",
+    });
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
+});
+test("slow refresh cannot compress PIB dispatch windows", async () => {
+  jest.useFakeTimers();
+  const times = [];
+  jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("Unexpected fetch"))
+    .mockResolvedValueOnce(token("old", 10))
+    .mockImplementationOnce(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1200);
+      });
+      return token("new");
+    })
+    .mockImplementation(async () => {
+      times.push(Date.now());
+      return Response.json({
+        data: {
+          package_id: "pkg",
+          version_hash: "v",
+          is_fair_usage_policy: false,
+        },
+      });
+    });
+  const sdk = await new Airalo({
+    ...config,
+    client_id: "slowpib",
+  }).initialize();
+  jest.advanceTimersByTime(9100);
+  const calls = Promise.all(
+    Array.from({ length: 10 }, () => sdk.getProductInformation("pkg")),
+  );
+  await jest.advanceTimersByTimeAsync(2199);
+  expect(times).toHaveLength(5);
+  await jest.advanceTimersByTimeAsync(1);
+  await calls;
+  expect(times[5] - times[4]).toBeGreaterThanOrEqual(1000);
+});
+test("maintenance interrupts a queued request", async () => {
+  jest.useFakeTimers();
+  let stopped = false;
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("Unexpected fetch"))
+    .mockResolvedValueOnce(token("old"))
+    .mockImplementation(async () =>
+      Response.json({
+        data: {
+          package_id: "pkg",
+          version_hash: "v",
+          is_fair_usage_policy: false,
+        },
+      }),
+    );
+  const sdk = await new Airalo({
+    ...config,
+    client_id: "stop",
+    checkReady: async () => {
+      if (stopped) throw new Error("maintenance");
+    },
+  }).initialize();
+  const calls = Promise.allSettled(
+    Array.from({ length: 6 }, () => sdk.getProductInformation("pkg")),
+  );
+  await jest.advanceTimersByTimeAsync(10);
+  stopped = true;
+  await jest.advanceTimersByTimeAsync(500);
+  expect((await calls)[5].reason.message).toBe("maintenance");
+  expect(send).toHaveBeenCalledTimes(6);
+});
+test("usage reads merge through corrupt files, skip empty results and isolate headers and credentials", async () => {
+  const path = await fs.mkdtemp(join(tmpdir(), "sdk-"));
+  jest.spyOn(Cached, "getCachePath").mockReturnValue(path);
+  const iccid = "8900000000000000001";
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("Unexpected fetch"))
+    .mockImplementation(async (url) =>
+      url.endsWith("/token")
+        ? token("value")
+        : Response.json({ data: { remaining: 1 } }),
+    );
+  try {
+    const start = (options) =>
+      new Airalo({ ...config, client_id: "usage", ...options }).initialize();
+    const first = await start();
+    send.mockResolvedValueOnce(Response.json({ data: {} }));
+    await first.getSimUsage(iccid);
+    await Promise.all([first.getSimUsage(iccid), first.getSimUsage(iccid)]);
+    expect(send).toHaveBeenCalledTimes(3);
+    const [file] = await fs.readdir(path);
+    await fs.writeFile(join(path, file), "{");
+    await Promise.all([first.getSimUsage(iccid), first.getSimUsage(iccid)]);
+    expect(send).toHaveBeenCalledTimes(4);
+    await first.oauth.invalidate("value");
+    send.mockResolvedValueOnce(token("rotated"));
+    await (await start()).getSimUsage(iccid);
+    expect(send).toHaveBeenCalledTimes(5);
+    await (
+      await start({ http_headers: ["Accept-Language: fr"] })
+    ).getSimUsage(iccid);
+    await (await start({ client_secret: "other" })).getSimUsage(iccid);
+    expect(send).toHaveBeenCalledTimes(8);
+  } finally {
+    await fs.rm(path, { recursive: true, force: true });
+  }
+});
+
+test("queued PIB dispatch replaces a token expiring during the wait", async () => {
+  jest.useFakeTimers();
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockResolvedValueOnce(token("old", 1))
+    .mockImplementation(async (url) =>
+      url.endsWith("/token")
+        ? token("replacement")
+        : Response.json({
+            data: {
+              package_id: "pkg",
+              version_hash: "v",
+              is_fair_usage_policy: false,
+            },
+          }),
+    );
+  const sdk = await new Airalo({
+    ...config,
+    client_id: "queue",
+    pibPerSecond: 1,
+  }).initialize();
+  const calls = Promise.all([
+    sdk.getProductInformation("pkg"),
+    sdk.getProductInformation("pkg"),
+  ]);
+  await jest.advanceTimersByTimeAsync(1000);
+  await calls;
+  expect(send.mock.lastCall[1].headers.Authorization).toBe(
+    "Bearer replacement",
+  );
+  expect(send).toHaveBeenCalledTimes(4);
+});
+test("a 429 write is never replayed and blocks another submission until retryAt", async () => {
+  jest.useFakeTimers();
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockResolvedValueOnce(token("ok"))
+    .mockImplementation(async () =>
+      Response.json(
+        {},
+        {
+          status: 429,
+          headers: {
+            "Retry-After": new Date(Date.now() + 30000).toUTCString(),
+          },
+        },
+      ),
+    );
+  const sdk = await new Airalo({ ...config, client_id: "write" }).initialize();
+  const retryAt = Math.floor(Date.now() / 1000) * 1000 + 30000;
+  for (let i = 0; i < 2; i++)
+    await expect(sdk.order("pkg", 1)).rejects.toMatchObject({
+      statusCode: 429,
+      retryAt,
+    });
+  expect(send).toHaveBeenCalledTimes(2);
+});
+test("stalled shared lock times out without authenticating", async () => {
+  jest.useFakeTimers();
+  const send = jest.spyOn(global, "fetch").mockRejectedValue(new Error());
+  const tokenCache = {
+    read: async () => null,
+    update: () => new Promise(() => {}),
+  };
+  const result = expect(
+    new Airalo({
+      ...config,
+      tokenCache,
+      tokenCacheTimeoutMs: 100,
+    }).initialize(),
+  ).rejects.toMatchObject({ code: "AUTH_CACHE" });
+  await jest.advanceTimersByTimeAsync(100);
+  await result;
+  expect(send).not.toHaveBeenCalled();
+});

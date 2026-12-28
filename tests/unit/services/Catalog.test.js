@@ -4,6 +4,7 @@ const config = { client_id: "test", client_secret: "test" };
 afterEach(() => jest.restoreAllMocks());
 
 test("look up an order with SIMs without placing an order", async () => {
+  jest.spyOn(OAuthService.prototype, "current").mockReturnValue(true);
   jest
     .spyOn(OAuthService.prototype, "getAccessToken")
     .mockResolvedValue("token");
@@ -28,6 +29,7 @@ test("look up an order with SIMs without placing an order", async () => {
 });
 
 test("fresh catalog pages stay ordered, bounded and reject incomplete results", async () => {
+  jest.spyOn(OAuthService.prototype, "current").mockReturnValue(true);
   jest
     .spyOn(OAuthService.prototype, "getAccessToken")
     .mockResolvedValue("token");

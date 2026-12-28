@@ -85,6 +85,24 @@ class Config {
       }
     }
 
+    for (const [name, min, max] of [
+      ["tokenRefreshSeconds", 0, 86400],
+      ["tokenCacheTimeoutMs", 1, 2147483647],
+      ["pibPerSecond", 1, 60],
+    ]) {
+      const value = this.data[name];
+      if (
+        value !== undefined &&
+        (!Number.isSafeInteger(value) || value < min || value > max)
+      )
+        throw new AiraloException("Invalid " + name);
+    }
+    const cache = this.data.tokenCache;
+    if (
+      cache &&
+      (typeof cache.read !== "function" || typeof cache.update !== "function")
+    )
+      throw new AiraloException("Invalid tokenCache");
     this.data.env = "production";
 
     if (this.data.http_headers !== undefined) {

@@ -5,6 +5,7 @@ const credentials = { client_id: "regression", client_secret: "placeholder" };
 const iccid = "89012345678901234567";
 let sdk, send;
 beforeEach(async () => {
+  jest.spyOn(OAuthService.prototype, "current").mockReturnValue(true);
   jest
     .spyOn(OAuthService.prototype, "getAccessToken")
     .mockResolvedValue("token");
@@ -14,7 +15,10 @@ beforeEach(async () => {
   sdk = await new Airalo(credentials).initialize();
   await AiraloStatic.init(credentials);
 });
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
 
 test("webhook validation uses exact bytes and handles malformed signatures", async () => {
   const raw = Buffer.from('{ "path": "/a/b" }\n');
@@ -38,6 +42,7 @@ test("webhook validation uses exact bytes and handles malformed signatures", asy
 });
 
 test("bulk usage reads successful ICCIDs from cache and retries only failures", async () => {
+  jest.useFakeTimers();
   const cache = new Map();
   jest.spyOn(Cached, "get").mockImplementation(async (work, key) => {
     if (!cache.has(key)) cache.set(key, await work());
@@ -51,6 +56,8 @@ test("bulk usage reads successful ICCIDs from cache and retries only failures", 
   const first = await sdk.getSimUsageBulk([iccid, other, iccid]);
   expect(first[other]).toMatchObject({ statusCode: 429 });
   expect(send).toHaveBeenCalledTimes(2);
+  expect(first[other].retryAt).toBe(Date.now() + 60000);
+  jest.advanceTimersByTime(60000);
   const second = await AiraloStatic.getSimUsageBulk([other, iccid]);
   expect(second).toEqual({
     [iccid]: { remaining: 3 },

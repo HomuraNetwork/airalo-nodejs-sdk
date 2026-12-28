@@ -1,5 +1,5 @@
 const Cached = require("../helpers/Cached");
-const Crypt = require("../helpers/Crypt");
+const { createHash } = require("node:crypto");
 const AiraloException = require("../exceptions/AiraloException");
 const API_CONSTANTS = require("../constants/ApiConstants");
 const {
@@ -265,10 +265,16 @@ class SimService {
    * @returns {string}
    */
   getKey(url, params) {
-    const httpHeaders = JSON.stringify(this.config.getHttpHeaders());
-    return Crypt.md5(
-      `${url}${JSON.stringify(params)}${httpHeaders}${this.accessToken}`,
-    );
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          this.config.getCredentials?.(),
+          url,
+          params,
+          this.config.getHttpHeaders(),
+        ]),
+      )
+      .digest("hex");
   }
 
   /**

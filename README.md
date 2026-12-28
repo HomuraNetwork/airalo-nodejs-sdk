@@ -58,6 +58,42 @@ await AiraloStatic.init({
 const allPackages = await AiraloStatic.getAllPackages(true);
 ```
 
+## Sharing authentication
+
+By default, only the process holds tokens. For workers or CLI restarts, supply a shared `tokenCache`. The key fingerprints the API base and credentials. Keep bearer records private, encrypt them in your storage layer, and never log them. Keep cooldowns even after token expiry. Timestamps are Unix milliseconds. Avoid calling `initialize()` from health probes.
+
+The following in-memory mock demonstrates the interface for one account. For PostgreSQL, implement `update` with a transaction and a per-key advisory lock, including when the row is absent. Read the latest committed record **after** locking, run the callback exactly once under lock, and return the committed record. Null deletes it. Bound lock and statement waits, honor cancellation and prevent expired lock holders from writing. Do not automatically retry the transaction callback, which can call OAuth.
+
+```js
+function mockTokenCache() {
+  const rows = new Map();
+  let tail = Promise.resolve();
+  return {
+    async read(key, signal) {
+      signal.throwIfAborted();
+      return rows.get(key) ?? null;
+    },
+    update(key, change, signal) {
+      const job = tail.then(async () => {
+        signal.throwIfAborted();
+        const next = await change(rows.get(key) ?? null);
+        signal.throwIfAborted();
+        if (next === null) rows.delete(key);
+        else rows.set(key, next);
+        return next;
+      });
+      tail = job.catch(() => {});
+      return job;
+    },
+  };
+}
+const tokenCache = mockTokenCache(); // pass in new Airalo({ ...credentials, tokenCache })
+```
+
+Each adapter operation defaults to a 130000 ms deadline (`tokenCacheTimeoutMs`). Size this for OAuth queueing and network time. Adapter failure blocks authentication locally for 60 seconds (`AUTH_CACHE`). A failed shared invalidation cannot notify other processes during an outage. Refresh starts up to `tokenRefreshSeconds` (default 60, capped at 10% of lifetime) before expiry. During transient failures a still-valid, unrejected token can serve requests. Authentication errors include `AUTH_NETWORK`, `ETIMEDOUT`, `AUTH_REJECTED`, `AUTH_INVALID`, `AUTH_RATE_LIMIT` and `AUTH_COOLDOWN`. Observe `retryAt` when present. HTTP 429 uses Retry-After or a one-minute fallback. The SDK never replays a failed request. Reconcile writes before considering a manual retry.
+
+PIB defaults to five requests per second across slugs. Set `pibPerSecond` (1–60) for your environment. The separate 60/minute per-slug limit remains active. Process-local dispatch checks have a 65-second budget, including time spent preparing requests. Individual hooks, authentication and HTTP I/O may take longer. Keep readiness hooks fast and idempotent. While queued, they run at least every 500 ms plus hook time.
+
 ## Cache Configuration
 
 The SDK caches API responses to improve performance. By default, cache files are stored in the system temporary directory under `airalo-sdk-cache`.
@@ -68,7 +104,7 @@ You can specify a custom cache directory using either of these methods:
 
 **Programmatically:**
 ```javascript
-const Cached = require("../helpers/Cached");
+const { Cached } = require("@homuranetwork/airalo-sdk");
 
 // Set custom cache path
 Cached.setCachePath("./my-custom-cache");
@@ -1266,7 +1302,7 @@ Example response for the call:<br>
 
 # Technical notes
 - Tokens are shared in memory per credential pair within one process. Concurrent refreshes share one request. Tokens refresh on demand before the earlier of the reported expiry and 24 hours. A 401 invalidates the affected token for the next call. After upgrading, clear old token files once using the cache path from the previous installation.
-- [Rate limits](https://developers.partners.airalo.com/rate-limits-752590m0) are coordinated per client ID within this process for authentication, usage, SIM package history, catalog and PIB calls. Catalog and PIB each use a conservative five requests per second. Coordinate across processes, shared IPs and other endpoints in the calling application.
+- [Rate limits](https://developers.partners.airalo.com/rate-limits-752590m0) are coordinated per client ID within this process for authentication, usage, SIM package history, catalog and PIB calls. Catalog and PIB each default to five requests per second. Coordinate across processes, shared IPs and other endpoints in the calling application.
 - Cached catalog responses last one hour. To clear the file cache, use the following call.
 ```javascript
 const { Cached } = require('@homuranetwork/airalo-sdk');

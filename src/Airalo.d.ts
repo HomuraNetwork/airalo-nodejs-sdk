@@ -1,6 +1,28 @@
 declare module "@homuranetwork/airalo-sdk" {
   export const refundReasons: readonly string[];
+  /** Absolute times in Unix milliseconds. A cooldown may outlive a token. */
+  export type TokenRecord = {
+    token: string;
+    expiresAt: number;
+    refreshAt: number;
+    retryAt?: number;
+  } | { retryAt: number } | null;
+
+  export interface TokenCache {
+    read(key: string, signal: AbortSignal): Promise<TokenRecord>;
+    /** Lock key across processes, read latest, call change once, commit and return its result. */
+    update(
+      key: string,
+      change: (latest: TokenRecord) => Promise<TokenRecord>,
+      signal: AbortSignal,
+    ): Promise<TokenRecord>;
+  }
+
   export interface AiraloConfig {
+    tokenCache?: TokenCache;
+    tokenCacheTimeoutMs?: number;
+    tokenRefreshSeconds?: number;
+    pibPerSecond?: number;
     client_id: string;
     client_secret: string;
     http_headers?: string[];

@@ -9,11 +9,16 @@ const {
   SANDBOX_PER_SECOND,
 } = require("../constants/SdkConstants");
 
+const AiraloException = require("../exceptions/AiraloException");
 const windows = new Map();
 
 // Check all applicable windows together so a delayed ICCID doesn't reserve
 // client capacity before it is eligible to send a request.
-async function waitForCapacity(clientId, path) {
+async function waitForCapacity(
+  clientId,
+  path,
+  { prepare, dispatch, ready, guard, valid, pib = SANDBOX_PER_SECOND } = {},
+) {
   const limits = [];
   const second = 1000;
   const minute = 60 * second;
@@ -31,10 +36,18 @@ async function waitForCapacity(clientId, path) {
     if (action === ENDPOINTS.PRODUCT_INFORMATION)
       limits.push([path, PIB_PER_MINUTE, minute]);
     if (!id) limits.push(["catalog", CATALOG_PER_MINUTE, minute]);
-    limits.push([action || "catalogPages", SANDBOX_PER_SECOND, second]);
+    limits.push([
+      action || "catalogPages",
+      action === ENDPOINTS.PRODUCT_INFORMATION ? pib : SANDBOX_PER_SECOND,
+      second,
+    ]);
   }
-  if (!limits.length) return;
+  const deadline = Date.now() + 65000;
+  let invalid = 0;
   while (true) {
+    if (prepare) await prepare();
+    if (ready) await ready();
+    guard?.();
     const now = Date.now();
     let wait = 0;
     const buckets = limits.map(([name, count, period]) => {
@@ -44,10 +57,33 @@ async function waitForCapacity(clientId, path) {
       if (times.length >= count) wait = Math.max(wait, times[0] + period - now);
       return { key, times, period };
     });
-    if (wait) {
-      await new Promise((resolve) => {
-        setTimeout(resolve, wait);
+    if (now >= deadline)
+      throw Object.assign(new AiraloException("Dispatch deadline exceeded"), {
+        code: "RATE_WAIT",
+        retryAt: now + wait,
       });
+    if (valid && !valid()) {
+      if (++invalid > 2)
+        throw new AiraloException("No valid token for dispatch");
+      continue;
+    }
+    if (wait) {
+      const wake = Math.min(deadline, now + wait);
+      while (Date.now() < wake) {
+        await new Promise((resolve) => {
+          setTimeout(
+            resolve,
+            Math.min(wake - Date.now(), ready ? 500 : minute),
+          );
+        });
+        if (ready) await ready();
+        guard?.();
+      }
+      if (Date.now() >= deadline)
+        throw Object.assign(new AiraloException("Dispatch deadline exceeded"), {
+          code: "RATE_WAIT",
+          retryAt: now + wait,
+        });
       continue;
     }
     for (const { key, times, period } of buckets) {
@@ -58,7 +94,7 @@ async function waitForCapacity(clientId, path) {
           windows.delete(key);
       }, period).unref();
     }
-    return;
+    return dispatch?.();
   }
 }
 
