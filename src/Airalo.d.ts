@@ -8,9 +8,18 @@ declare module "@homuranetwork/airalo-sdk" {
     retryAt?: number;
   } | { retryAt: number } | null;
 
+  export interface AuthenticationError extends Error {
+    phase: "authentication";
+    businessRequestDispatched: false;
+    code?: string;
+    statusCode?: number;
+    retryAt?: number;
+  }
+
   export interface TokenCache {
+    /** Return null on a miss. Reject on storage failure or cancellation. */
     read(key: string, signal: AbortSignal): Promise<TokenRecord>;
-    /** Lock key across processes, read latest, call change once, commit and return its result. */
+    /** Lock key across processes, read latest, call change once, commit and return its result. Roll back and rethrow callback errors unchanged. */
     update(
       key: string,
       change: (latest: TokenRecord) => Promise<TokenRecord>,
@@ -20,6 +29,8 @@ declare module "@homuranetwork/airalo-sdk" {
 
   export interface AiraloConfig {
     tokenCache?: TokenCache;
+    /** Local positive cache in seconds. Defaults to 30. Zero rechecks every time. */
+    tokenCacheRecheckSeconds?: number;
     tokenCacheTimeoutMs?: number;
     tokenRefreshSeconds?: number;
     pibPerSecond?: number;

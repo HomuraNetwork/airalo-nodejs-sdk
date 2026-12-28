@@ -9,6 +9,17 @@ const {
 const stores = new WeakMap();
 const sessions = new Map();
 const fingerprint = (token) => createHash("sha256").update(token).digest("hex");
+function interrupted(error) {
+  return (
+    error === "MAINTENANCE_DISPATCH_STOPPED" ||
+    error?.code === "MAINTENANCE_DISPATCH_STOPPED" ||
+    error?.message === "MAINTENANCE_DISPATCH_STOPPED" ||
+    error?.name === "AbortError" ||
+    error?.code === "ABORT_ERR" ||
+    error?.code === "ERR_CANCELED"
+  );
+}
+
 function validateRecord(entry) {
   if (entry == null) return null;
   if (entry.retryAt !== undefined && !Number.isFinite(entry.retryAt))
@@ -64,11 +75,29 @@ class OAuthService {
   }
 
   async getAccessToken() {
+    try {
+      return await this.acquire();
+    } catch (error) {
+      if (!interrupted(error) && Object.isExtensible(error)) {
+        error.phase = "authentication";
+        error.businessRequestDispatched = false;
+      }
+      throw error;
+    }
+  }
+
+  async acquire() {
     const state = this.session();
     if (state.pending) return state.pending;
-    if (state.failure?.retryAt > Date.now()) throw state.failure;
+    if (state.failure?.retryAt > Date.now()) {
+      if (state.allowFallback && this.usable(state.entry))
+        return state.entry.token;
+      throw state.failure;
+    }
+    const interval = this.config.get("tokenCacheRecheckSeconds", 30) * 1000;
     if (
-      !this.adapter &&
+      (!this.adapter ||
+        (interval > 0 && state.checkedAt + interval > Date.now())) &&
       this.usable(state.entry) &&
       state.entry.refreshAt > Date.now()
     )
@@ -119,12 +148,15 @@ class OAuthService {
           }),
         ]),
       );
-    } catch {
+    } catch (cause) {
+      if (!controller.signal.aborted && interrupted(cause)) throw cause;
       const error = Object.assign(
         new AiraloException("Token cache unavailable"),
         { code: "AUTH_CACHE", retryAt: Date.now() + 60000 },
       );
-      this.session().failure = error;
+      const state = this.session();
+      state.failure = error;
+      state.allowFallback = false;
       throw error;
     } finally {
       clearTimeout(timer);
@@ -147,6 +179,7 @@ class OAuthService {
           throw new AiraloException("Expired or rejected access token");
         return next;
       } catch (error) {
+        if (interrupted(error)) throw error;
         failure = error;
         const status = error.statusCode;
         const transient = !status || status === 429 || status >= 500;
@@ -174,7 +207,18 @@ class OAuthService {
     };
     let { entry } = state;
     if (adapter) {
-      entry = await this.access((signal) => adapter.read(key, signal));
+      const checkedAt = Date.now();
+      try {
+        entry = await this.access((signal) => adapter.read(key, signal));
+      } catch (error) {
+        // A failed read provides no new state. Never substitute local state
+        // after a successful miss, a failed transaction or a rejected token.
+        if (error !== state.failure || !this.usable(state.entry)) throw error;
+        state.allowFallback = true;
+        return state.entry.token;
+      }
+      state.checkedAt = undefined;
+      state.entry = entry;
       if (
         !(entry?.retryAt > Date.now()) &&
         !(this.usable(entry) && entry.refreshAt > Date.now())
@@ -186,6 +230,7 @@ class OAuthService {
             signal,
           ),
         );
+      state.checkedAt = checkedAt;
     } else entry = await refresh(entry);
     state.entry = entry;
     if (this.usable(entry)) return entry.token;
@@ -206,6 +251,11 @@ class OAuthService {
           ? { retryAt: entry.retryAt }
           : null
         : entry;
+    if (state.entry?.token === token) {
+      state.checkedAt = undefined;
+      delete state.failure;
+      state.allowFallback = false;
+    }
     state.entry = remove(state.entry);
     this.scheduleCleanup(state);
     if (this.adapter)

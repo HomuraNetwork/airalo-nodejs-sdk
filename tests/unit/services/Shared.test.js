@@ -290,3 +290,146 @@ test("stalled shared lock times out without authenticating", async () => {
   await result;
   expect(send).not.toHaveBeenCalled();
 });
+
+test.each([30, 0])(
+  "shared positive cache rechecks after %i seconds",
+  async (seconds) => {
+    jest.useFakeTimers();
+    const tokenCache = storage().adapter();
+    const read = jest.spyOn(tokenCache, "read");
+    const send = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValueOnce(token("a"))
+      .mockImplementation(async () => Response.json({ data: { id: 1 } }));
+    const options = { ...config, client_id: "hot" + seconds, tokenCache };
+    if (!seconds) options.tokenCacheRecheckSeconds = 0;
+    const sdk = await new Airalo(options).initialize();
+    await sdk.getOrder(1);
+    await (await new Airalo(options).initialize()).getOrder(2);
+    expect(read).toHaveBeenCalledTimes(seconds ? 1 : 4);
+    jest.advanceTimersByTime(30000);
+    await sdk.getOrder(3);
+    expect(read).toHaveBeenCalledTimes(seconds ? 2 : 5);
+    expect(send).toHaveBeenCalledTimes(4);
+  },
+);
+
+test("expiry and local rejection bypass the hot cache", async () => {
+  jest.useFakeTimers();
+  const tokenCache = storage().adapter();
+  const read = jest.spyOn(tokenCache, "read");
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("unexpected"))
+    .mockResolvedValueOnce(token("a", 5))
+    .mockResolvedValueOnce(token("b"))
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }))
+    .mockResolvedValueOnce(token("c"))
+    .mockResolvedValueOnce(Response.json({ data: { id: 1 } }));
+  const sdk = await new Airalo({
+    ...config,
+    client_id: "local401",
+    tokenCache,
+  }).initialize();
+  jest.advanceTimersByTime(5100);
+  await expect(sdk.order("pkg", 1)).rejects.toMatchObject({ statusCode: 401 });
+  await sdk.getOrder(1);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(send.mock.lastCall[1].headers.Authorization).toBe("Bearer c");
+});
+test("read outage permits only a valid, unrejected local token", async () => {
+  jest.useFakeTimers();
+  const tokenCache = storage().adapter();
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("unexpected"))
+    .mockResolvedValueOnce(token("a"))
+    .mockResolvedValueOnce(Response.json({ data: { id: 1 } }))
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  const sdk = await new Airalo({
+    ...config,
+    client_id: "fallback",
+    tokenCache,
+  }).initialize();
+  jest.advanceTimersByTime(30000);
+  const read = jest
+    .spyOn(tokenCache, "read")
+    .mockRejectedValue(new Error("offline"));
+  await sdk.getOrder(1);
+  await expect(sdk.getOrder(1)).rejects.toMatchObject({ statusCode: 401 });
+  await expect(sdk.order("pkg", 1)).rejects.toMatchObject({
+    code: "AUTH_CACHE",
+    phase: "authentication",
+    businessRequestDispatched: false,
+  });
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenCalledTimes(3);
+});
+test.each([true, false])(
+  "maintenance during refresh propagates to all waiters without cooldown (shared %s)",
+  async (shared) => {
+    jest.useFakeTimers();
+    const db = storage();
+    let maintenance = false;
+    const stop = Object.assign(new Error("paused"), {
+      code: "MAINTENANCE_DISPATCH_STOPPED",
+    });
+    const options = {
+      ...config,
+      client_id: "guard" + shared,
+      tokenCache: shared ? db.adapter() : undefined,
+      beforeRequest() {
+        if (maintenance) throw stop;
+      },
+    };
+    const send = jest
+      .spyOn(global, "fetch")
+      .mockRejectedValue(new Error("unexpected"))
+      .mockResolvedValueOnce(token("a", 10))
+      .mockResolvedValueOnce(token("b"));
+    const start = () => new Airalo(options).initialize();
+    await start();
+    const prior = [...db.rows.values()];
+    jest.advanceTimersByTime(9100);
+    maintenance = true;
+    const results = await Promise.allSettled([start(), start()]);
+    for (const result of results) expect(result.reason).toBe(stop);
+    expect(stop.retryAt).toBeUndefined();
+    expect([...db.rows.values()]).toEqual(prior);
+    maintenance = false;
+    expect((await start()).token).toBe("b");
+    expect(send).toHaveBeenCalledTimes(2);
+  },
+);
+test("OAuth rejection identifies an unsent purchase", async () => {
+  jest.useFakeTimers();
+  const send = jest
+    .spyOn(global, "fetch")
+    .mockRejectedValue(new Error("unexpected"))
+    .mockResolvedValueOnce(token("a", 5))
+    .mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  const sdk = await new Airalo({
+    ...config,
+    client_id: "unsent",
+    tokenCache: storage().adapter(),
+  }).initialize();
+  jest.advanceTimersByTime(5100);
+  await expect(sdk.order("pkg", 1)).rejects.toMatchObject({
+    phase: "authentication",
+    businessRequestDispatched: false,
+    code: "AUTH_REJECTED",
+    statusCode: 401,
+  });
+  expect(send.mock.calls.every(([url]) => url.endsWith("/token"))).toBe(true);
+});
+
+test("cancelled adapter read preserves the original abort and permits immediate retry", async () => {
+  const tokenCache = storage().adapter();
+  const stopped = Object.assign(new Error("cancelled"), { name: "AbortError" });
+  jest.spyOn(tokenCache, "read").mockRejectedValueOnce(stopped);
+  const send = jest.spyOn(global, "fetch").mockResolvedValueOnce(token("ok"));
+  const sdk = new Airalo({ ...config, client_id: "abort", tokenCache });
+  await expect(sdk.initialize()).rejects.toBe(stopped);
+  await sdk.initialize();
+  expect(send).toHaveBeenCalledTimes(1);
+});

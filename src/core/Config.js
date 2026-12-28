@@ -86,6 +86,7 @@ class Config {
     }
 
     for (const [name, min, max] of [
+      ["tokenCacheRecheckSeconds", 0, 86400],
       ["tokenRefreshSeconds", 0, 86400],
       ["tokenCacheTimeoutMs", 1, 2147483647],
       ["pibPerSecond", 1, 60],
