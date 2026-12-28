@@ -37,7 +37,14 @@ class HttpClient {
 
   async request(
     url,
-    { method, body, headers = {}, authSignal, expectedStatus } = {},
+    {
+      method,
+      body,
+      headers = {},
+      authSignal,
+      requestSignal,
+      expectedStatus,
+    } = {},
   ) {
     // Snapshot before awaiting. Refreshing may itself use this client.
     const fields = new Map();
@@ -61,10 +68,12 @@ class HttpClient {
       path !== ENDPOINTS.TOKEN;
     let token, signal, response, payload, io;
     const ready = async () => {
+      requestSignal?.throwIfAborted();
       authSignal?.throwIfAborted();
       if (checkReady) await checkReady();
     };
     const guard = () => {
+      requestSignal?.throwIfAborted();
       authSignal?.throwIfAborted();
       beforeRequest?.();
       const until = cooldowns.get(bucket);
@@ -86,6 +95,7 @@ class HttpClient {
         }
       : null;
     const dispatch = () => {
+      requestSignal?.throwIfAborted();
       authSignal?.throwIfAborted();
       const send = (signal) =>
         fetch(url, {
@@ -95,6 +105,11 @@ class HttpClient {
           redirect: "error",
           signal,
         });
+      if (requestSignal) {
+        io = deadline(requestSignal, this.timeout);
+        ({ signal } = io);
+        return io.run(send);
+      }
       if (path === ENDPOINTS.TOKEN) {
         const timeout =
           this.config.get("tokenTimeoutSeconds", TOKEN_TIMEOUT_SECONDS) * 1000;
@@ -112,6 +127,7 @@ class HttpClient {
         ready,
         guard,
         dispatch,
+        usage: this.config.getConfig().usagePerSecond,
         pib: this.config.get("pibPerSecond", 5),
         valid: () => !token || !this.oauth.current || this.oauth.current(token),
       });
@@ -137,6 +153,7 @@ class HttpClient {
         payload = await (io ? io.run(() => response.json()) : response.json());
       if (io) signal.throwIfAborted();
     } catch (error) {
+      requestSignal?.throwIfAborted();
       authSignal?.throwIfAborted();
       if (signal?.aborted && !retryAt && response?.status !== 401)
         throw Object.assign(new AiraloException("Request timed out"), {
@@ -170,10 +187,10 @@ class HttpClient {
     return payload;
   }
 
-  async get(url, params = {}) {
+  async get(url, params = {}, requestSignal = undefined) {
     if (Object.keys(params).length)
       url += (url.includes("?") ? "&" : "?") + querystring.stringify(params);
-    return this.request(url, { method: "GET" });
+    return this.request(url, { method: "GET", requestSignal });
   }
 
   async post(url, params = {}, authSignal = undefined) {

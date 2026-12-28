@@ -1,3 +1,4 @@
+const UsageError = require("../exceptions/UsageError");
 const Cached = require("../helpers/Cached");
 const { createHash } = require("node:crypto");
 const AiraloException = require("../exceptions/AiraloException");
@@ -9,6 +10,39 @@ const {
   REFUND_ICCID_LIMIT,
   REFUND_NOTES_LIMIT,
 } = require("../constants/SdkConstants");
+
+// Expose only V2 single-card fields, including zero counters on unlimited plans.
+function usageData(id, data) {
+  if (
+    !data ||
+    typeof data !== "object" ||
+    Array.isArray(data) ||
+    data.error ||
+    data.errors ||
+    data.success === false ||
+    [data.iccid, data.sim_iccid].some((value) => value != null && value !== id)
+  )
+    return null;
+  const result = {};
+  for (const key of [
+    "remaining",
+    "total",
+    "remaining_voice",
+    "remaining_text",
+    "total_voice",
+    "total_text",
+  ]) {
+    if (Number.isFinite(data[key])) result[key] = data[key];
+  }
+  if (typeof data.status === "string" && data.status.trim())
+    result.status = data.status;
+  if (!Object.keys(result).length) return null;
+  if (typeof data.expired_at === "string" || data.expired_at === null)
+    result.expired_at = data.expired_at;
+  if (typeof data.is_unlimited === "boolean" || data.is_unlimited === null)
+    result.is_unlimited = data.is_unlimited;
+  return result;
+}
 
 class SimService {
   async getSims({ page = 1, limit, iccid, createdAt, include } = {}) {
@@ -157,52 +191,119 @@ class SimService {
    * @param {Object} params - Optional parameters for the request
    * @returns {Promise<Object|null>} SIM usage data or null
    */
-  async simUsage(params = {}) {
+  async simUsage(params = {}, options = undefined) {
     const url = this.buildUrl(params);
-
-    return Cached.get(
-      async () => {
-        const response = await this.httpClient
-          .setHeaders([`Authorization: Bearer ${this.accessToken}`])
-          .get(url);
-
-        return response?.data ? response : null;
-      },
-      this.getKey(url, params),
-      USAGE_CACHE_SECONDS,
-    );
+    const load = async (signal) => {
+      const client = this.httpClient.setHeaders([
+        `Authorization: Bearer ${this.accessToken}`,
+      ]);
+      const response = await (signal
+        ? client.get(url, {}, signal)
+        : client.get(url));
+      const data = response?.data;
+      if (
+        !data ||
+        typeof data !== "object" ||
+        Array.isArray(data) ||
+        response.error ||
+        response.errors ||
+        response.success === false ||
+        data.error ||
+        data.errors ||
+        (data.iccid != null && data.iccid !== params.iccid) ||
+        (data.sim_iccid != null && data.sim_iccid !== params.iccid) ||
+        (!data.usage && !usageData(params.iccid, data))
+      )
+        return null;
+      return response;
+    };
+    const key = this.getKey(url, params);
+    return options
+      ? Cached.get(load, key, USAGE_CACHE_SECONDS, options)
+      : Cached.get(load, key, USAGE_CACHE_SECONDS);
   }
 
-  /**
-   * @param {string[]} iccids - Array of ICCID numbers
-   * @returns {Promise<Object|null>} Bulk SIM usage data
-   */
-  async simUsageBulk(iccids = []) {
+  async usageEntries(iccids, options) {
     if (!Array.isArray(iccids) || iccids.length === 0) {
       throw new AiraloException(
         'The parameter "iccids" must be an array of ICCID numbers.',
       );
     }
-
     const unique = [...new Set(iccids)];
     if (unique.some((id) => !this.isIccid(id)))
       throw new AiraloException('The parameter "iccid" is invalid.');
-    const entries = [];
-    const queue = unique.values();
+    const { concurrency = USAGE_PER_SECOND, signal } = options ?? {};
+    const entries = new Array(unique.length);
+    const queue = unique.entries();
+    let stopped = false;
     const worker = async () => {
-      for (const iccid of queue) {
+      for (const [index, id] of queue) {
+        if (stopped) return;
+        signal?.throwIfAborted();
         try {
-          const response = await this.simUsage({ iccid });
-          entries.push([iccid, response?.data ?? null]);
+          const response = await this.simUsage({ iccid: id }, options);
+          entries[index] = { id, data: response?.data ?? null };
         } catch (error) {
-          entries.push([iccid, error]);
+          if (
+            options &&
+            (signal?.aborted ||
+              error?.name === "AbortError" ||
+              error?.code === "MAINTENANCE_DISPATCH_STOPPED" ||
+              error?.message === "MAINTENANCE_DISPATCH_STOPPED" ||
+              error === "MAINTENANCE_DISPATCH_STOPPED")
+          ) {
+            stopped = true;
+            throw error;
+          }
+          entries[index] = { id, error };
         }
       }
     };
     await Promise.all(
-      Array.from({ length: Math.min(USAGE_PER_SECOND, unique.length) }, worker),
+      Array.from({ length: Math.min(concurrency, unique.length) }, worker),
     );
-    return Object.fromEntries(entries);
+    signal?.throwIfAborted();
+    return entries;
+  }
+
+  async simUsageBulk(iccids = []) {
+    const entries = await this.usageEntries(iccids);
+    return Object.fromEntries(
+      entries.map((entry) => [
+        entry.id,
+        "error" in entry ? entry.error : entry.data,
+      ]),
+    );
+  }
+
+  async getUsageBulk(iccids, options = {}) {
+    if (!options || typeof options !== "object" || Array.isArray(options))
+      throw new AiraloException("Invalid usage options");
+    const {
+      concurrency = USAGE_PER_SECOND,
+      signal,
+      bypassCache = false,
+    } = options;
+    if (
+      !Number.isSafeInteger(concurrency) ||
+      concurrency < 1 ||
+      concurrency > USAGE_PER_SECOND ||
+      typeof bypassCache !== "boolean" ||
+      (signal !== undefined && !(signal instanceof AbortSignal))
+    )
+      throw new AiraloException("Invalid usage options");
+    const entries = await this.usageEntries(iccids, {
+      concurrency,
+      signal,
+      bypassCache,
+    });
+    const results = entries.map(({ id, data, error }) => {
+      const usage = usageData(id, data);
+      return usage
+        ? { id, ok: true, data: usage }
+        : { id, ok: false, error: new UsageError(error) };
+    });
+    return { results };
   }
 
   /**

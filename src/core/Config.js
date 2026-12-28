@@ -90,6 +90,7 @@ class Config {
       ["tokenCacheRecheckSeconds", 0, 86400],
       ["tokenRefreshSeconds", 0, 86400],
       ["tokenCacheTimeoutMs", 1, 2147483647],
+      ["usagePerSecond", 1, SDK_CONSTANTS.USAGE_PER_SECOND],
       ["pibPerSecond", 1, 60],
     ]) {
       const value = this.data[name];

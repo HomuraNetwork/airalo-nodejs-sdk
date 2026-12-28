@@ -269,6 +269,11 @@ class Airalo {
     return this.services.sims.simUsage({ iccid });
   }
 
+  async getUsageBulk(iccids, options) {
+    this._isInitialised();
+    return this.services.sims.getUsageBulk(iccids, options);
+  }
+
   async getSimUsageBulk(iccids) {
     this._isInitialised();
 

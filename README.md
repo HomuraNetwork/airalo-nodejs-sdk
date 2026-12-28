@@ -482,6 +482,32 @@ const staticAsyncBulkOrders = await AiraloStatic.orderAsyncBulk(
 > If an error occurs in one of the parallel orders, the error response will be assigned to that package ID's key, so you must validate each response.
 
 
+## Airalo V2 bulk usage
+
+Both an initialized instance and `AiraloStatic` support the same methods.
+
+- `getUsageBulk(iccids: readonly string[], options?: UsageBulkOptions): Promise<UsageBulkResponse>` returns `{ results: UsageResult[] }`. The SDK sends one [V2 usage GET](https://developers.partners.airalo.com/get-usage-data-text-voice-11883030e0) per uncached ICCID. Pass a nonempty array of 16–22 digit strings. Invalid input rejects the whole batch before any GET. Duplicates collapse in first-seen order.
+- `getSimUsage(iccid: string)` retains the single-card response envelope or null. `getSimUsageBulk(iccids: string[])` retains the ICCID-keyed map of data, Error or null.
+- `getSimPackageHistory(iccid: string)` retrieves [package and top-up history](https://developers.partners.airalo.com/get-esim-package-history-11883032e0) separately with its own 10/minute per-ICCID window and 15-minute SDK cache.
+
+```ts
+const { results } = await sdk.getUsageBulk(iccids, {
+  concurrency: 3,
+  bypassCache: false,
+  signal: controller.signal,
+});
+for (const item of results) {
+  if (item.ok) consumeUsage(item.id, item.data);
+  else handleFailure(item.id, item.error.code, item.error.retryAt);
+}
+```
+
+Each success is `{ id, ok: true, data }` with the documented single-card fields from `SimUsageResponse["data"]` that are present. Missing counters are not synthesized. Ignore data counters for unlimited packages. Failures are `{ id, ok: false, error: UsageError }` with code `USAGE_DATA_MISSING` or `USAGE_REQUEST_FAILED` and optional `statusCode`, `requestCode`, and `retryAt` (Unix milliseconds). A failed card does not discard other results. A maintenance veto (`MAINTENANCE_DISPATCH_STOPPED`) or cancellation rejects the batch. Aborting an optional `AbortSignal` detaches that reader and cancels a pending GET when no readers remain.
+
+`concurrency` bounds workers per batch (1–5, default 5). Configure `usagePerSecond` on the client (1–5, default 5) to lower its dispatch rate. All calls within this SDK process share [rolling limits](https://developers.partners.airalo.com/rate-limits-752590m0) of five usage requests per second per client ID and ten per minute per ICCID within that client. Coordinate across processes or client IDs sharing a company externally.
+
+All usage methods share the five-minute file cache and coalesce simultaneous reads. For a manual check after a top-up, `bypassCache: true` skips the SDK cache read, still joins concurrent work, obeys the same limits and updates the cache on success. Airalo can still serve cached data for 20 minutes (60 in sandbox). Scheduling, prioritization and historical snapshots belong to the caller.
+
 <h2> Sim Usage </h2>
 
 `async getSimUsage(iccid)`<br>

@@ -33,27 +33,63 @@ class Cached {
     );
   }
 
-  static async get(work, cacheName, ttl = 3600) {
+  static async get(work, cacheName, ttl = 3600, options = {}) {
+    const { signal, bypassCache } = options;
+    signal?.throwIfAborted();
     const file = path.join(this.getCachePath(), this.getID(cacheName));
-    if (pending.has(file)) return pending.get(file);
-    const call = this.load(file, work, ttl);
-    pending.set(file, call);
+    let flight = pending.get(file);
+    if (!flight) {
+      flight = {
+        waiters: 0,
+        controller: signal ? new AbortController() : null,
+        bypassCache,
+      };
+      pending.set(file, flight);
+      flight.call = this.load(file, work, ttl, flight).finally(() => {
+        if (pending.get(file) === flight) pending.delete(file);
+      });
+    }
+    if (bypassCache) flight.bypassCache = true;
+    flight.waiters++;
+    if (!signal) return flight.call;
+    // Detach one cancelled reader without cancelling another reader's GET.
+    let cancel;
     try {
-      return await call;
+      const stopped = new Promise((resolve, reject) => {
+        cancel = () => reject(signal.reason);
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+      return await Promise.race([flight.call, stopped]);
     } finally {
-      pending.delete(file);
+      signal.removeEventListener("abort", cancel);
+      if (
+        --flight.waiters === 0 &&
+        signal.aborted &&
+        pending.get(file) === flight
+      ) {
+        pending.delete(file);
+        flight.controller?.abort(signal.reason);
+      }
     }
   }
 
-  static async load(file, work, ttl) {
-    try {
-      const { data, expiresAt } = JSON.parse(await fs.readFile(file, "utf8"));
-      if (expiresAt > Date.now() && cacheable(data)) return data;
-    } catch {
-      // Missing or unreadable cache entries are misses.
-    }
+  static async load(file, work, ttl, flight) {
+    if (!flight.bypassCache)
+      try {
+        const { data, expiresAt } = JSON.parse(await fs.readFile(file, "utf8"));
+        if (!flight.bypassCache && expiresAt > Date.now() && cacheable(data))
+          return data;
+      } catch {
+        // Missing or unreadable cache entries are misses.
+      }
 
-    const result = typeof work === "function" ? await work() : work;
+    const signal = flight.controller?.signal;
+    signal?.throwIfAborted();
+    const result =
+      typeof work === "function"
+        ? await (signal ? work(signal) : work())
+        : work;
+    signal?.throwIfAborted();
     if (cacheable(result)) {
       try {
         await this.init();

@@ -38,6 +38,7 @@ declare module "@homuranetwork/airalo-sdk" {
     tokenCacheTimeoutMs?: number;
     tokenRefreshSeconds?: number;
     pibPerSecond?: number;
+    usagePerSecond?: number;
     client_id: string;
     client_secret: string;
     http_headers?: string[];
@@ -109,6 +110,28 @@ declare module "@homuranetwork/airalo-sdk" {
     meta: {
       message: string; // Success or error message
     };
+  }
+
+  export class UsageError extends Error {
+    constructor(error?: unknown);
+    readonly code: "USAGE_REQUEST_FAILED" | "USAGE_DATA_MISSING";
+    readonly statusCode?: number;
+    readonly requestCode?: string;
+    readonly retryAt?: number;
+  }
+
+  export interface UsageBulkOptions {
+    concurrency?: number;
+    bypassCache?: boolean;
+    signal?: AbortSignal;
+  }
+
+  export type UsageResult =
+    | { id: string; ok: true; data: Partial<SimUsageResponse["data"]> }
+    | { id: string; ok: false; error: UsageError };
+
+  export interface UsageBulkResponse {
+    results: UsageResult[];
   }
 
   export interface SimUsageBulkResponse {
@@ -580,6 +603,10 @@ declare module "@homuranetwork/airalo-sdk" {
     // New SIM-related methods
     requestRefund(params: RefundRequest): Promise<RefundResponse>;
     getSimUsage(iccid: string): Promise<SimUsageResponse | null>;
+    getUsageBulk(
+      iccids: readonly string[],
+      options?: UsageBulkOptions,
+    ): Promise<UsageBulkResponse>;
     getSimUsageBulk(iccids: string[]): Promise<SimUsageBulkResponse>;
     getSimTopups(iccid: string): Promise<SimTopupResponse | null>;
     getSimPackageHistory(

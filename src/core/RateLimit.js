@@ -17,7 +17,15 @@ const windows = new Map();
 async function waitForCapacity(
   clientId,
   path,
-  { prepare, dispatch, ready, guard, valid, pib = SANDBOX_PER_SECOND } = {},
+  {
+    prepare,
+    dispatch,
+    ready,
+    guard,
+    valid,
+    usage = USAGE_PER_SECOND,
+    pib = SANDBOX_PER_SECOND,
+  } = {},
 ) {
   const limits = [];
   const second = 1000;
@@ -26,7 +34,7 @@ async function waitForCapacity(
   if (resource === ENDPOINTS.TOKEN) limits.push(["token", TOKEN_LIMIT, minute]);
   if (resource === ENDPOINTS.SIMS && action === ENDPOINTS.SIMS_USAGE) {
     limits.push(
-      ["usage", USAGE_PER_SECOND, second],
+      ["usage", Math.min(usage, USAGE_PER_SECOND), second],
       [path, USAGE_PER_MINUTE, minute],
     );
   }
