@@ -17,10 +17,23 @@ class PackagesService {
           "/" +
           API_CONSTANTS.ENDPOINTS.PRODUCT_INFORMATION,
       );
+    const info = result?.data;
     if (
-      result?.data?.package_id !== slug ||
-      !result.data.version_hash ||
-      typeof result.data.is_fair_usage_policy !== "boolean"
+      info?.package_id !== slug ||
+      typeof info.version_hash !== "string" ||
+      !info.version_hash ||
+      typeof info.is_fair_usage_policy !== "boolean" ||
+      [
+        info.fair_usage_policy,
+        info.throttled_download_speed_mbit,
+        info.throttled_upload_speed_mbit,
+        info.pib_version_pdf_link,
+      ].some((value) => value != null && typeof value !== "string") ||
+      [info.throttle_threshold_mb, info.pib_version].some(
+        (value) =>
+          value != null &&
+          (!Number.isInteger(value) || value < 0 || value > 2147483647),
+      )
     )
       throw new AiraloException("Invalid product information");
     return result.data;

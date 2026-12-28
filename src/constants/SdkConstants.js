@@ -1,5 +1,5 @@
 const SDK_CONSTANTS = {
-  VERSION: "1.6.1",
+  VERSION: "1.6.2",
   REFUND_REASONS: Object.freeze([
     "INSTALLATION_FAILURE",
     "NO_COVERAGE",

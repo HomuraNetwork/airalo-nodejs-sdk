@@ -69,3 +69,23 @@ test("product and SIM identity, compatibility result", async () => {
   await expect(sdk.getSim(iccid)).rejects.toThrow();
   await expect(sdk.getProductInformation("test")).rejects.toThrow();
 });
+test.each([
+  { fair_usage_policy: 42 },
+  { throttle_threshold_mb: "five" },
+  { throttled_download_speed_mbit: {} },
+  { pib_version: 1.5 },
+])("reject malformed product details %j", async (invalid) => {
+  send.mockResolvedValueOnce(
+    Response.json({
+      data: {
+        package_id: "test",
+        version_hash: "hash",
+        is_fair_usage_policy: true,
+        ...invalid,
+      },
+    }),
+  );
+  await expect(sdk.getProductInformation("test")).rejects.toThrow(
+    "Invalid product information",
+  );
+});
