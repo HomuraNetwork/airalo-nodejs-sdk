@@ -274,7 +274,12 @@ test.each([91000, 101000])(
     });
     expect(results).toHaveLength(ids.length);
     for (const item of results)
-      expect(item.error).toMatchObject({ code: "USAGE_DEFERRED", retryAt });
+      expect(item.error).toMatchObject({
+        code: "USAGE_DEFERRED",
+        requestCode: "AUTH_RATE_LIMIT",
+        statusCode: 429,
+        retryAt,
+      });
     expect(send).toHaveBeenCalledTimes(2);
     expect(send.mock.calls.every(([url]) => url.endsWith("/token"))).toBe(true);
     if (elapsed === 91000) {
@@ -283,6 +288,31 @@ test.each([91000, 101000])(
     }
   },
 );
+
+test("mid-batch auth rejection and token cache failure preserve AUTH requestCode on deferred items", async () => {
+  clock();
+  const sdk = await new Airalo(config("authdiag")).initialize();
+  jest.advanceTimersByTime(101000);
+  send.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+  const { results } = await sdk.getUsageBulk(ids.slice(0, 3), {
+    ...force,
+    concurrency: 2,
+  });
+  for (const item of results) {
+    expect(item.error).toMatchObject({
+      code: "USAGE_DEFERRED",
+      requestCode: "AUTH_REJECTED",
+      statusCode: 401,
+    });
+  }
+  // Subsequent batch during cooldown also preserves AUTH diagnostic metadata.
+  const duringCooldown = await sdk.getUsageBulk([ids[4]], force);
+  expect(duringCooldown.results[0].error).toMatchObject({
+    code: "USAGE_DEFERRED",
+    requestCode: "AUTH_REJECTED",
+    statusCode: 401,
+  });
+});
 
 test("a single-card 429 pauses new batches across ICCIDs without blocking legacy reads", async () => {
   clock();

@@ -82,16 +82,33 @@ class HttpClient {
       authSignal?.throwIfAborted();
       beforeRequest?.();
       if (usageBatch) {
-        const until = Math.max(
-          cooldowns.get(usageBucket) ?? 0,
-          this.oauth?.cooldownUntil?.() ?? 0,
-        );
-        if (until > Date.now())
+        const usageUntil = cooldowns.get(usageBucket) ?? 0;
+        const authCooldown = this.oauth?.cooldownInfo?.();
+        const authUntil =
+          authCooldown?.retryAt ?? this.oauth?.cooldownUntil?.() ?? 0;
+        const until = Math.max(usageUntil, authUntil);
+        if (until > Date.now()) {
           usageBatch.retryAt = Math.max(until, usageBatch.retryAt);
+          if (
+            authUntil >= usageUntil &&
+            authCooldown?.requestCode &&
+            !usageBatch.requestCode
+          ) {
+            usageBatch.requestCode = authCooldown.requestCode;
+            if (Number.isInteger(authCooldown.statusCode))
+              usageBatch.statusCode = authCooldown.statusCode;
+          }
+        }
         if (usageBatch.retryAt)
           throw Object.assign(new AiraloException("Usage deferred"), {
             code: "USAGE_DEFERRED",
             retryAt: usageBatch.retryAt,
+            ...(usageBatch.requestCode
+              ? { requestCode: usageBatch.requestCode }
+              : {}),
+            ...(Number.isInteger(usageBatch.statusCode)
+              ? { statusCode: usageBatch.statusCode }
+              : {}),
           });
       }
       const until = cooldowns.get(bucket);

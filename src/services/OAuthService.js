@@ -75,6 +75,29 @@ class OAuthService {
     return Math.max(entry?.retryAt ?? 0, failure?.retryAt ?? 0);
   }
 
+  cooldownInfo() {
+    const { entry, failure, lastAuthError } = this.session();
+    const entryRetry = entry?.retryAt ?? 0;
+    const failureRetry = failure?.retryAt ?? 0;
+    const retryAt = Math.max(entryRetry, failureRetry);
+    if (retryAt <= Date.now()) return null;
+    if (failure && failureRetry >= entryRetry) {
+      return {
+        retryAt,
+        requestCode: failure.code,
+        statusCode: failure.statusCode,
+      };
+    }
+    if (lastAuthError && lastAuthError.retryAt >= entryRetry) {
+      return {
+        retryAt,
+        requestCode: lastAuthError.code,
+        statusCode: lastAuthError.statusCode,
+      };
+    }
+    return { retryAt, requestCode: "AUTH_COOLDOWN" };
+  }
+
   current(token) {
     const { entry } = this.session();
     return entry?.token === token && this.usable(entry);
@@ -243,6 +266,15 @@ class OAuthService {
       state.checkedAt = checkedAt;
     } else entry = await refresh(entry, this.config.get("authSignal"));
     state.entry = entry;
+    if (failure) {
+      state.lastAuthError = {
+        code: failure.code,
+        statusCode: failure.statusCode,
+        retryAt: failure.retryAt,
+      };
+    } else if (!entry?.retryAt || entry.retryAt <= Date.now()) {
+      delete state.lastAuthError;
+    }
     if (this.usable(entry)) return entry.token;
     if (failure) throw failure;
     throw Object.assign(new AiraloException("Authentication unavailable"), {

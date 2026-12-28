@@ -9,6 +9,15 @@ class UsageError extends AiraloException {
       this.code = "USAGE_DEFERRED";
       this.message = "Usage deferred";
       this.retryAt = error.retryAt;
+      if (Number.isInteger(error?.statusCode))
+        this.statusCode = error.statusCode;
+      if (
+        typeof error?.requestCode === "string" &&
+        /^(AUTH_[A-Z_]+|ETIMEDOUT|RATE_LIMIT|RATE_WAIT)$/.test(
+          error.requestCode,
+        )
+      )
+        this.requestCode = error.requestCode;
       return;
     }
     this.code = error ? "USAGE_REQUEST_FAILED" : "USAGE_DATA_MISSING";

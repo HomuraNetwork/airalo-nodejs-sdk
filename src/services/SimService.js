@@ -262,15 +262,30 @@ class SimService {
           const auth = error?.phase === "authentication";
           if (
             batch &&
-            (error?.statusCode === 429 ||
+            (auth ||
+              error?.statusCode === 429 ||
               error?.code === "USAGE_DEFERRED" ||
-              (Number.isFinite(error?.retryAt) &&
-                (auth || error.statusCode >= 400)))
+              (Number.isFinite(error?.retryAt) && error.statusCode >= 400))
           ) {
             batch.retryAt = Math.max(
               batch.retryAt,
               error.retryAt || Date.now() + 60000,
             );
+            if (auth || error?.code === "RATE_LIMIT") {
+              batch.requestCode ||= error.code;
+              if (
+                Number.isInteger(error.statusCode) &&
+                !Number.isInteger(batch.statusCode)
+              )
+                batch.statusCode = error.statusCode;
+            } else if (error?.code === "USAGE_DEFERRED" && error.requestCode) {
+              batch.requestCode ||= error.requestCode;
+              if (
+                Number.isInteger(error.statusCode) &&
+                !Number.isInteger(batch.statusCode)
+              )
+                batch.statusCode = error.statusCode;
+            }
             // OAuth and local dispatch guards failed before any usage GET.
             if (
               auth ||
@@ -291,7 +306,14 @@ class SimService {
       for (const [index, id] of unique.entries()) {
         entries[index] ??= {
           id,
-          error: { code: "USAGE_DEFERRED", retryAt: batch.retryAt },
+          error: {
+            code: "USAGE_DEFERRED",
+            retryAt: batch.retryAt,
+            ...(batch.requestCode ? { requestCode: batch.requestCode } : {}),
+            ...(Number.isInteger(batch.statusCode)
+              ? { statusCode: batch.statusCode }
+              : {}),
+          },
         };
       }
     }
