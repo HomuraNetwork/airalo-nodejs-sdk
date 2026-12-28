@@ -34,7 +34,9 @@ class InstallationInstructionsService {
       throw new AiraloException('The parameter "iccid" is required.');
     }
 
-    const iccid = String(params.iccid);
+    if (typeof params.iccid !== "string" || !/^\d{16,22}$/.test(params.iccid))
+      throw new AiraloException("Invalid ICCID");
+    const { iccid } = params;
     return `${this.baseUrl}${API_CONSTANTS.ENDPOINTS.SIMS}/${iccid}/${API_CONSTANTS.ENDPOINTS.INSTRUCTIONS_SLUG}`;
   }
 }

@@ -4,8 +4,8 @@ Maintained by HomuraNetwork, based on the [official Airalo SDK](https://github.c
 
 
 The SDK supports:
-- Auto authentication and encryption
-- Auto caching and rate limit handling
+- Automatic authentication and in-memory token refresh
+- Response caching and process-local throttling for token, catalog, PIB and usage requests
 - Packages fetching of local, global, country and all combined
 - Packages auto pagination on endpoints
 - Compatible with Unix, macOS, Windows operating systems
@@ -89,12 +89,33 @@ Both absolute and relative paths are supported. The SDK will automatically creat
 
 # Methods Interface
 
+All operations below work on an initialized instance and on `AiraloStatic`. For concurrent work across accounts, use one instance per account. Calling `AiraloStatic.init(config)` replaces the active client. Calls during initialization or after a failed switch reject.
+
+## Synchronization and order recovery
+
+- `getPackagePages()` fetches the fresh, nested catalog. Iterate through `data[].operators[].packages[]`. Cached methods such as `getAllPackages(true)` return flattened packages with multi-currency `prices` when supplied.
+- The default language is English. Override it with `http_headers: ["Accept-Language: fr"]`. [Product information](https://developers.partners.airalo.com/get-product-information-pib-38810259e0) may use a different language even when the catalog is in English. Keep its text separate. The threshold and speed fields alone do not specify a reset interval.
+- `getOrders({ description, iccid, code, status, createdAt, page, limit })` accepts optional filters and includes SIMs and status. The date range format is `YYYY-MM-DD - YYYY-MM-DD`. Description matches can be partial.
+- HTTP failures expose `statusCode` and `providerCode`. [HTTP 422 with code 83](https://developers.partners.airalo.com/error-handling-780831m0) sets `requiresOrderLookup`. An earlier order may have succeeded. Check the order identity and status before any retry. A timeout can also leave the outcome uncertain. The SDK never automatically resubmits writes.
+- Bulk orders validate all items before sending. Inspect each result separately. A failed item has `data.error` and any available `data.statusCode`, `data.providerCode`, `data.code` and `data.requiresOrderLookup`. Replaying a batch can duplicate successful purchases.
+- `getFutureOrders({ status, page, limit, fromDueDate, toDueDate })` queries one page. Optional status values are `pending` (default), `failed` and `retry`. Dates use `YYYY-MM-DD HH:mm` in UTC.
+
+## eSIMs and webhooks
+
+- `getSims({ page, limit, iccid, createdAt, include })` lists one page. All filters are optional. Use a partial ICCID, a date range as above, or a comma-separated list of `order`, `order.status` and `order.user` for `include`. Protect activation data in responses.
+- `updateSimBrand(iccid, brand)` changes the sharing brand. Pass `null` to remove branding.
+- `getSimUsageBulk(iccids)` returns a map keyed by ICCID. Each value is usage data, an error or null. Single and bulk reads share a five-minute per-ICCID cache. Failures are not cached.
+- `await airalo.verifyWebhookSignature(signature, rawBody)` checks the lowercase hexadecimal `airalo-signature` header against the [exact request body](https://developers.partners.airalo.com/webhook-definition-1380483m0). Supply a Buffer, Uint8Array or unmodified string before parsing JSON. Reject the webhook if verification returns false.
+- `getNotifications()`, `subscribeNotification(type, httpsUrl)` and `unsubscribeNotification(type)` support `webhook_low_data`, `webhook_credit_limit` and `async_orders`. `simulateNotification(type, httpsUrl?, iccid?, variant?)` delivers a test event to the supplied or configured URL. Low-data variants are `data_75`, `data_90` (default), `expire_1` and `expire_3`. Credit levels are 50, 70, 80 and 90 (default).
+
+## Balance and catalog
+
 - `await airalo.getBalances()` or `await AiraloStatic.getBalances()` fetches fresh available balances from [GET /v2/balance](https://developers.partners.airalo.com/get-balance-11883045e0). Returns an array of `{ amount, currency }` in supplier units, including zero. An empty array means there is no account.
 
 - `await airalo.getOrder(id)` retrieves one order including SIMs.
 - `await airalo.getPackagePages({ pageSize: 1000, concurrency: 4, maxPages: 10 })` fetches fresh pages in order. Use `page` for a single page. The result includes `pagesFetched`, `pagesAvailable` and `pagesCapped`. A missing advertised page rejects the entire call. Do not reconcile deletions from a capped or single-page result.
 
-Both methods are also available on `AiraloStatic`.
+
 <h2> Packages </h2>
 
 >**_NOTE:_**<br>
@@ -419,7 +440,7 @@ const staticAsyncBulkOrders = await AiraloStatic.orderAsyncBulk(
 
 <h2> Sim Usage </h2>
 
-`async simUsage(string iccid)`<br>
+`async getSimUsage(iccid)`<br>
 
 Places an iccid with user iccid  and calls `simUsage` endpoint of the REST API. <br>
 Full response example can be found here: https://developers.partners.airalo.com/get-usage-data-text-voice-11883030e0<br>
@@ -428,7 +449,7 @@ Full response example can be found here: https://developers.partners.airalo.com/
 const { Airalo } = require('@homuranetwork/airalo-sdk');
 const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
-async main() {
+async function instanceExample() {
     const airalo = new Airalo({
         client_id: '<YOUR_TOKEN_ID',
         client_secret: 'YOUR_SECRET',
@@ -443,8 +464,8 @@ async main() {
 //
 // Static usage
 //
-async main() {
-    const airalo = AiraloStatic.init({
+async function staticExample() {
+    await AiraloStatic.init({
         client_id: '<YOUR_TOKEN_ID',
         client_secret: 'YOUR_SECRET',
         
@@ -458,7 +479,7 @@ async main() {
 Example response can be found in the API documentation (link above).<br>
 
 
-`async simUsageBulk(iccids)`<br>
+`async getSimUsageBulk(iccids)`<br>
 
 Places an array of iccids and calls `simUsage` endpoint of the REST API in parallel for each of the iccids. <br>
 Full response example can be found here: https://developers.partners.airalo.com/get-usage-data-text-voice-11883030e0<br>
@@ -467,7 +488,7 @@ Full response example can be found here: https://developers.partners.airalo.com/
 const { Airalo } = require('@homuranetwork/airalo-sdk');
 const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
-async main() {
+async function instanceExample() {
     const airalo = new Airalo({
         client_id: '<YOUR_TOKEN_ID',
         client_secret: 'YOUR_SECRET', 
@@ -475,20 +496,20 @@ async main() {
 
     await airalo.initialize();
 
-    const usages = await airalo.simUsageBulk(['894000000000048447', '894000000000048448']);
+    const usages = await airalo.getSimUsageBulk(['894000000000048447', '894000000000048448']);
     console.log(usages);
 }
 
 //
 // Static usage
 //
-async main() {
-    const airalo = AiraloStatic.init({
+async function staticExample() {
+    await AiraloStatic.init({
         client_id: '<YOUR_TOKEN_ID',
         client_secret: 'YOUR_SECRET',
     });
 
-    const usages = await AiraloStatic.simUsageBulk(['894000000000048447', '894000000000048448']);
+    const usages = await AiraloStatic.getSimUsageBulk(['894000000000048447', '894000000000048448']);
     console.log(usages);
 }
 ```
@@ -509,7 +530,7 @@ Full response example can be found here: https://developers.partners.airalo.com/
 const { Airalo } = require('@homuranetwork/airalo-sdk');
 const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
-async main() {
+async function instanceExample() {
     const airalo = new Airalo({
         client_id: '<YOUR_TOKEN_ID',
         client_secret: 'YOUR_SECRET',
@@ -525,8 +546,8 @@ async main() {
 //
 // Static usage
 //
-async main() {
-    const airalo = AiraloStatic.init({
+async function staticExample() {
+    await AiraloStatic.init({
         client_id: '<YOUR_TOKEN_ID',
         client_secret: 'YOUR_SECRET',
         
@@ -550,7 +571,7 @@ Full response example can be found here: https://developers.partners.airalo.com/
 const { Airalo } = require('@homuranetwork/airalo-sdk');
 const { AiraloStatic } = require('@homuranetwork/airalo-sdk');
 
-async main() {
+async function instanceExample() {
     const airalo = new Airalo({
         client_id: '<YOUR_TOKEN_ID',
         client_secret: 'YOUR_SECRET',
@@ -566,8 +587,8 @@ async main() {
 //
 // Static usage
 //
-async main() {
-    const airalo = AiraloStatic.init({
+async function staticExample() {
+    await AiraloStatic.init({
         client_id: '<YOUR_TOKEN_ID',
         client_secret: 'YOUR_SECRET',
         
@@ -1146,7 +1167,7 @@ Example response for the call:<br>
 
 `async cancelFutureOrder(requestIds)`<br>
 
-Cancels future orders and calls `cancel-future-orders` endpoint of the REST API.
+Pass an array of 1 to 10 distinct 25-character request IDs returned by `createFutureOrder`. Check `latest_cancellation_date` before calling.
 ```javascript
 const { Airalo } = require('@homuranetwork/airalo-sdk');
 
@@ -1158,11 +1179,7 @@ const airalo = new Airalo({
 
 // Must initialize before using
 await airalo.initialize();
-const cancelFutureOrders = await airalo.cancelFutureOrder(
-    'request_id_1',
-    'request_id_2',
-    'request_id_3',
-);
+const cancelFutureOrders = await airalo.cancelFutureOrder([futureRequestId]);
 
 //
 // Static usage
@@ -1175,17 +1192,13 @@ await AiraloStatic.init({
     
 });
 
-const futureOrder = await AiraloStatic.cancelFutureOrder(
-    'request_id_1',
-    'request_id_2',
-    'request_id_3',
-);
+const cancelled = await AiraloStatic.cancelFutureOrder([futureRequestId]);
 ```
 <br><br>
 Example response for the call:<br>
 ```json
 {
-  "data": {},
+  "data": [],
   "meta": {
     "message": "Future orders cancelled successfully"
   }
@@ -1207,6 +1220,7 @@ const airalo = new Airalo({
     
 });
 
+await airalo.initialize();
 const devices = await airalo.getCompatibleDevices();
 
 //
@@ -1251,11 +1265,9 @@ Example response for the call:<br>
 <br>
 
 # Technical notes
-- Encrypted auth tokens are automatically cached in filesystem for 24h
-- Caching is automatically stored in filesystem for 1h
-- Utilize the `mock()` methods in Airalo and AiraloStatic for seamless stubbing with your own unit tests
-- All exceptions thrown by the SDK are instance of `AiraloException`
-- To clear all cache (not recommended to clear cache on production often) you can just do the following:
+- Tokens are shared in memory per credential pair within one process. Concurrent refreshes share one request. Tokens refresh on demand before the earlier of the reported expiry and 24 hours. A 401 invalidates the affected token for the next call. After upgrading, clear old token files once using the cache path from the previous installation.
+- [Rate limits](https://developers.partners.airalo.com/rate-limits-752590m0) are coordinated per client ID within this process for authentication, usage, SIM package history, catalog and PIB calls. Catalog and PIB each use a conservative five requests per second. Coordinate across processes, shared IPs and other endpoints in the calling application.
+- Cached catalog responses last one hour. To clear the file cache, use the following call.
 ```javascript
 const { Cached } = require('@homuranetwork/airalo-sdk');
 await Cached.clearCache();
@@ -1264,7 +1276,5 @@ await Cached.clearCache();
 
 These methods are available on initialized instances and on `AiraloStatic`.
 
-- `getOrders({ description, iccid?, page? })` queries one page including SIMs and status. Description search returns substring matches. Verify order identity before recovery.
-- `getNotifications()` reads registered notification destinations. Use `subscribeNotification(type, httpsUrl)`, `unsubscribeNotification(type)` and `simulateNotification(type, httpsUrl, iccid)` for `webhook_low_data` or `webhook_credit_limit`. Credit alerts use 50, 70, 80 and 90 percent. Simulation sends a real test webhook.
 - `getProductInformation(packageSlug)` returns the versioned product data. `getSim(iccid)` returns the matching eSIM. Keep activation credentials private.
 - `checkDevice(model)` returns whether Airalo lists this model as compatible. A negative answer does not prove incompatibility. Carrier locks must be checked separately.

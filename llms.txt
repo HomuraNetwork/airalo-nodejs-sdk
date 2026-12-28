@@ -8,7 +8,7 @@ Install:
 npm install github:HomuraNetwork/airalo-nodejs-sdk
 ```
 
-Primary entry point: `require("@homuranetwork/airalo-sdk")`, which exports `{ Airalo, AiraloStatic, Cached }`.
+Primary entry point: `require("@homuranetwork/airalo-sdk")`, which exports `{ Airalo, AiraloStatic, Cached, refundReasons }`.
 
 ```javascript
 const { Airalo } = require("@homuranetwork/airalo-sdk");
@@ -17,6 +17,8 @@ const airalo = new Airalo({ client_id: "<CLIENT_ID>", client_secret: "<CLIENT_SE
 await airalo.initialize();
 const packages = await airalo.getAllPackages(true);
 ```
+
+Use a separate Airalo instance for each concurrent account. Authentication and throttling are process-local. Use getPackagePages() for a fresh nested catalog. Product Information text may be in another language. On HTTP 422 with providerCode "83", reconcile the earlier order before retrying. Verify webhooks with verifyWebhookSignature(signature, rawBody) before parsing.
 
 ## Docs
 

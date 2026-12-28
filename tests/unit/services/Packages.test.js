@@ -30,7 +30,7 @@ describe("PackagesService", () => {
 
     mockHttpClient = {
       setHeaders: jest.fn().mockReturnThis(),
-      get: jest.fn(),
+      get: jest.fn().mockResolvedValue({ data: [], meta: { last_page: 1 } }),
     };
 
     Cached.get.mockImplementation(async (fn) => {
@@ -60,12 +60,12 @@ describe("PackagesService", () => {
       client_id: "test-id",
       client_secret: "test-secret",
     });
-    AiraloStatic.packagesService = packagesService;
+    AiraloStatic.instance.services.packages = packagesService;
   });
 
   afterEach(() => {
     cachedValue = null;
-    AiraloStatic.pool = {};
+    AiraloStatic.instance = null;
   });
 
   test("should get all packages successfully", async () => {

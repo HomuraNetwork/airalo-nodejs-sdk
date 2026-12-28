@@ -58,11 +58,11 @@ describe("InstallationInstructionsService", () => {
       client_id: "test-id",
       client_secret: "test-secret",
     });
-    AiraloStatic.installationInstructionsService = instructionsService;
+    AiraloStatic.instance.services.instruction = instructionsService;
   });
 
   afterEach(() => {
-    AiraloStatic.pool = {};
+    AiraloStatic.instance = null;
   });
 
   test("should require access token", () => {

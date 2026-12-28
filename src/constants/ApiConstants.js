@@ -14,6 +14,7 @@ const API_CONSTANTS = {
     ASYNC_ORDERS_SLUG: "orders-async",
     REFUND: "refund",
     SIMS: "sims",
+    SIMS_BRAND: "brand",
     SIMS_USAGE: "usage",
     SIMS_TOPUPS: "topups",
     SIMS_PACKAGES: "packages",

@@ -3,12 +3,70 @@ const Crypt = require("../helpers/Crypt");
 const AiraloException = require("../exceptions/AiraloException");
 const API_CONSTANTS = require("../constants/ApiConstants");
 const {
+  USAGE_CACHE_SECONDS,
+  USAGE_PER_SECOND,
   REFUND_REASONS,
   REFUND_ICCID_LIMIT,
   REFUND_NOTES_LIMIT,
 } = require("../constants/SdkConstants");
 
 class SimService {
+  async getSims({ page = 1, limit, iccid, createdAt, include } = {}) {
+    if (
+      ![page, limit ?? 1].every((n) => Number.isSafeInteger(n) && n > 0) ||
+      (iccid !== undefined &&
+        (typeof iccid !== "string" || !/^\d{1,22}$/.test(iccid))) ||
+      (createdAt !== undefined &&
+        !/^\d{4}-\d{2}-\d{2} - \d{4}-\d{2}-\d{2}$/.test(createdAt)) ||
+      (include !== undefined &&
+        (typeof include !== "string" ||
+          !include
+            .split(",")
+            .every((key) =>
+              ["order", "order.status", "order.user"].includes(key),
+            )))
+    )
+      throw new AiraloException("Invalid eSIM search");
+    const result = await this.httpClient
+      .setHeaders([`Authorization: Bearer ${this.accessToken}`])
+      .get(this.baseUrl + API_CONSTANTS.ENDPOINTS.SIMS, {
+        page,
+        ...(limit && { limit }),
+        ...(iccid && { "filter[iccid]": iccid }),
+        ...(createdAt && { "filter[created_at]": createdAt }),
+        ...(include && { include }),
+      });
+    if (
+      !Array.isArray(result?.data) ||
+      !Number.isSafeInteger(result.meta?.last_page)
+    )
+      throw new AiraloException("Invalid eSIM page");
+    return result;
+  }
+
+  async updateSimBrand(iccid, brand) {
+    if (
+      !this.isIccid(iccid) ||
+      (brand !== null && (typeof brand !== "string" || !brand.trim()))
+    )
+      throw new AiraloException("Invalid eSIM brand request");
+    const form = new FormData();
+    form.set("brand_settings_name", brand ?? "");
+    const result = await this.sendForm(
+      API_CONSTANTS.ENDPOINTS.SIMS +
+        "/" +
+        iccid +
+        "/" +
+        API_CONSTANTS.ENDPOINTS.SIMS_BRAND,
+      "PUT",
+      form,
+      200,
+    );
+    if (result?.data?.brand_settings_name !== brand)
+      throw new AiraloException("Unexpected eSIM brand");
+    return result;
+  }
+
   async getSim(iccid) {
     if (!this.isIccid(iccid)) throw new AiraloException("Invalid ICCID");
     const result = await this.httpClient
@@ -30,6 +88,23 @@ class SimService {
     this.httpClient = httpClient;
     this.accessToken = accessToken;
     this.baseUrl = this.config.getUrl();
+  }
+
+  async sendForm(path, method, form, expectedStatus) {
+    // Use the same multipart boundary for the header and the bytes sent by HttpClient.
+    const encoded = new Response(form);
+    const body = Buffer.from(await encoded.arrayBuffer());
+    return this.httpClient
+      .setHeaders([
+        "Accept: application/json",
+        `Authorization: Bearer ${this.accessToken}`,
+        `Content-Type: ${encoded.headers.get("content-type")}`,
+      ])
+      .request(this.baseUrl + path, {
+        method,
+        body,
+        expectedStatus,
+      });
   }
 
   async requestRefund({ iccids, reason, notes, email } = {}) {
@@ -64,20 +139,12 @@ class SimService {
     if (notes) form.set("notes", notes);
     if (email) form.set("email", email);
 
-    // Use the same multipart boundary for the header and the bytes sent by HttpClient.
-    const encoded = new Response(form);
-    const body = Buffer.from(await encoded.arrayBuffer());
-    const result = await this.httpClient
-      .setHeaders([
-        "Accept: application/json",
-        `Authorization: Bearer ${this.accessToken}`,
-        `Content-Type: ${encoded.headers.get("content-type")}`,
-      ])
-      .request(`${this.baseUrl}${API_CONSTANTS.ENDPOINTS.REFUND}`, {
-        method: "POST",
-        body,
-        expectedStatus: 202,
-      });
+    const result = await this.sendForm(
+      API_CONSTANTS.ENDPOINTS.REFUND,
+      "POST",
+      form,
+      202,
+    );
     if (
       typeof result?.data?.refund_id !== "string" ||
       !result.data.refund_id.trim()
@@ -102,7 +169,7 @@ class SimService {
         return response?.data ? response : null;
       },
       this.getKey(url, params),
-      300,
+      USAGE_CACHE_SECONDS,
     );
   }
 
@@ -117,37 +184,25 @@ class SimService {
       );
     }
 
-    const requests = iccids.map((iccid) =>
-      this.httpClient
-        .setHeaders([`Authorization: Bearer ${this.accessToken}`])
-        .get(this.buildUrl({ iccid }))
-        .catch((error) => ({ error, iccid })),
-    );
-
-    return Cached.get(
-      async () => {
+    const unique = [...new Set(iccids)];
+    if (unique.some((id) => !this.isIccid(id)))
+      throw new AiraloException('The parameter "iccid" is invalid.');
+    const entries = [];
+    const queue = unique.values();
+    const worker = async () => {
+      for (const iccid of queue) {
         try {
-          const responses = await Promise.all(requests);
-
-          const result = {};
-
-          responses.forEach((response, index) => {
-            if (response.error) {
-              result[iccids[index]] = response.error;
-            } else {
-              result[iccids[index]] = response.data;
-            }
-          });
-
-          return Object.keys(result).length > 0 ? result : null;
+          const response = await this.simUsage({ iccid });
+          entries.push([iccid, response?.data ?? null]);
         } catch (error) {
-          console.error("Bulk SIM usage request failed:", error);
-          return null;
+          entries.push([iccid, error]);
         }
-      },
-      this.getKey(iccids.join(""), []),
-      300,
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(USAGE_PER_SECOND, unique.length) }, worker),
     );
+    return Object.fromEntries(entries);
   }
 
   /**

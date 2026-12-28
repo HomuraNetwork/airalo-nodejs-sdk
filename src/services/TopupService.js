@@ -32,15 +32,11 @@ class TopupService {
 
   validateTopup(payload) {
     if (!payload.package_id || payload.package_id === "") {
-      throw new AiraloException(
-        `The package_id is required, payload: ${JSON.stringify(payload)}`,
-      );
+      throw new AiraloException("The package_id is required");
     }
 
     if (!payload.iccid || payload.iccid === "") {
-      throw new AiraloException(
-        `The iccid is required, payload: ${JSON.stringify(payload)}`,
-      );
+      throw new AiraloException("The iccid is required");
     }
   }
 }

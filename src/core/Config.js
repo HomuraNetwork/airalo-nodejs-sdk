@@ -40,7 +40,13 @@ class Config {
   }
 
   getHttpHeaders() {
-    return [...Config.DEFAULT_HEADERS, ...(this.data.http_headers ?? [])];
+    const headers = this.data.http_headers ?? [];
+    const language = headers.some((header) =>
+      /^accept-language\s*:/i.test(header.trim()),
+    )
+      ? []
+      : ["Accept-Language: en"];
+    return [...Config.DEFAULT_HEADERS, ...language, ...headers];
   }
 
   validate(data) {
@@ -50,7 +56,9 @@ class Config {
 
     try {
       this.data =
-        typeof data !== "object" ? JSON.parse(JSON.stringify(data)) : data;
+        typeof data !== "object"
+          ? JSON.parse(JSON.stringify(data))
+          : { ...data };
     } catch (error) {
       throw new AiraloException(
         `Invalid config data provided, error: ${error.message}`,
@@ -68,7 +76,7 @@ class Config {
     for (const key of Config.MANDATORY_CONFIG_KEYS) {
       if (
         !configKeys.includes(key) ||
-        !this.data[key] ||
+        typeof this.data[key] !== "string" ||
         this.data[key].trim() === ""
       ) {
         throw new AiraloException(

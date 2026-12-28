@@ -111,7 +111,7 @@ describe("requestRefund", () => {
     await AiraloStatic.init(credentials);
     const error = new AiraloException("Too many requests");
     const request = jest
-      .spyOn(AiraloStatic.httpClient, "request")
+      .spyOn(AiraloStatic.instance.httpClient, "request")
       .mockRejectedValue(error);
     await expect(AiraloStatic.requestRefund(params)).rejects.toBe(error);
     expect(request).toHaveBeenCalledTimes(1);

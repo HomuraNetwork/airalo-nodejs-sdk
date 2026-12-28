@@ -1,6 +1,6 @@
 {
   "name": "@homuranetwork/airalo-sdk",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "description": "HomuraNetwork Airalo Partner SDK (unofficial fork)",
   "main": "index.js",
   "types": "src/Airalo.d.ts",

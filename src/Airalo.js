@@ -33,6 +33,8 @@ class Airalo {
   async initialize() {
     this.token = await this.oauth.getAccessToken();
 
+    this.httpClient.oauth = this.oauth;
+
     // Initialize services
     this.services.packages = new PackagesService(
       this.config,
@@ -97,6 +99,11 @@ class Airalo {
     this.initCalled = true;
 
     return this;
+  }
+
+  async verifyWebhookSignature(hash, rawBody) {
+    this._isInitialised();
+    return this.signature.checkSignature(hash, rawBody);
   }
 
   async getOrder(id) {
@@ -389,14 +396,34 @@ class Airalo {
     return this.services.notification.unsubscribeNotification(type);
   }
 
-  async simulateNotification(type, url, iccid) {
+  async simulateNotification(type, url, iccid, variant) {
     this._isInitialised();
-    return this.services.notification.simulateNotification(type, url, iccid);
+    return this.services.notification.simulateNotification(
+      type,
+      url,
+      iccid,
+      variant,
+    );
   }
 
   async getProductInformation(slug) {
     this._isInitialised();
     return this.services.packages.getProductInformation(slug);
+  }
+
+  async getSims(options) {
+    this._isInitialised();
+    return this.services.sims.getSims(options);
+  }
+
+  async updateSimBrand(iccid, brand) {
+    this._isInitialised();
+    return this.services.sims.updateSimBrand(iccid, brand);
+  }
+
+  async getFutureOrders(options) {
+    this._isInitialised();
+    return this.services.futureOrders.getFutureOrders(options);
   }
 
   async getSim(iccid) {

@@ -56,12 +56,12 @@ describe("ExchangeRateService", () => {
       client_id: "test-id",
       client_secret: "test-secret",
     });
-    AiraloStatic.exchangeRateService = exchangeRateService;
+    AiraloStatic.instance.services.exchangeRates = exchangeRateService;
   });
 
   afterEach(() => {
     cachedValue = null;
-    AiraloStatic.pool = {};
+    AiraloStatic.instance = null;
   });
 
   describe("Direct Service Tests", () => {
@@ -336,7 +336,7 @@ describe("ExchangeRateService", () => {
         /^Airalo SDK not initialized. Please call initialize\(\) method first.$/,
       );
 
-      AiraloStatic.pool = {};
+      AiraloStatic.instance = null;
       await expect(AiraloStatic.getExchangeRates()).rejects.toThrow(
         /^Airalo SDK is not initialized, please call static method init\(\) first$/,
       );

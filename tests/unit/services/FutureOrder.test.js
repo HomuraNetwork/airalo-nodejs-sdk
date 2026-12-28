@@ -54,11 +54,11 @@ describe("FutureOrderService", () => {
       client_id: "test-id",
       client_secret: "test-secret",
     });
-    AiraloStatic.futureOrderService = futureOrderService;
+    AiraloStatic.instance.services.futureOrders = futureOrderService;
   });
 
   afterEach(() => {
-    AiraloStatic.pool = {};
+    AiraloStatic.instance = null;
   });
 
   test("should create future order successfully", async () => {
@@ -163,9 +163,7 @@ describe("FutureOrderService", () => {
 
   test("should cancel future order", async () => {
     const mockResponse = {
-      data: {
-        cancelled_requests: ["request123", "request456"],
-      },
+      data: [],
       meta: {
         message: "Future orders cancelled successfully",
       },
@@ -173,26 +171,20 @@ describe("FutureOrderService", () => {
 
     mockHttpClient.post.mockResolvedValue(mockResponse);
 
-    const requestIds = ["request123", "request456"];
+    const requestIds = ["a".repeat(25), "b".repeat(25)];
 
     const [resultInstance, resultStatic] = await Promise.all([
       airalo.cancelFutureOrder(requestIds),
       AiraloStatic.cancelFutureOrder(requestIds),
     ]);
 
-    expect(resultInstance.data.cancelled_requests).toEqual([
-      "request123",
-      "request456",
-    ]);
-    expect(resultStatic.data.cancelled_requests).toEqual([
-      "request123",
-      "request456",
-    ]);
+    expect(resultInstance.data).toEqual([]);
+    expect(resultStatic.data).toEqual([]);
     expect(mockHttpClient.post).toHaveBeenCalledTimes(2);
 
     // Verify the payload sent includes request_ids
     expect(mockHttpClient.post.mock.calls[0][1]).toEqual({
-      request_ids: ["request123", "request456"],
+      request_ids: requestIds,
     });
   });
 
@@ -267,6 +259,9 @@ describe("FutureOrderService", () => {
 
   test("should validate cancel future order payload", async () => {
     const invalidPayloads = [
+      ["short"],
+      ["a".repeat(25), "a".repeat(25)],
+      Array.from({ length: 11 }, (_, i) => String(i).padStart(25, "0")),
       // Empty array
       [],
       // Not an array
@@ -300,12 +295,12 @@ describe("FutureOrderService", () => {
     mockHttpClient.code = 400;
     mockHttpClient.post.mockRejectedValue(new Error("API Error"));
 
-    await expect(airalo.cancelFutureOrder(["request123"])).rejects.toThrow(
+    await expect(airalo.cancelFutureOrder(["a".repeat(25)])).rejects.toThrow(
       "API Error",
     );
 
     await expect(
-      AiraloStatic.cancelFutureOrder(["request123"]),
+      AiraloStatic.cancelFutureOrder(["a".repeat(25)]),
     ).rejects.toThrow("API Error");
   });
 });

@@ -57,12 +57,12 @@ describe("SimService", () => {
       client_id: "test-id",
       client_secret: "test-secret",
     });
-    AiraloStatic.simService = simService;
+    AiraloStatic.instance.services.sims = simService;
   });
 
   afterEach(() => {
     cachedValue = null;
-    AiraloStatic.pool = {};
+    AiraloStatic.instance = null;
   });
 
   test("should get sim usage successfully", async () => {

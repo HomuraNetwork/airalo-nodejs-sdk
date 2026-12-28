@@ -1,3 +1,5 @@
+const { ENDPOINTS } = require("../constants/ApiConstants");
+const waitForCapacity = require("./RateLimit");
 const querystring = require("querystring");
 const AiraloException = require("../exceptions/AiraloException");
 
@@ -20,13 +22,28 @@ class HttpClient {
   }
 
   async request(url, { method, body, headers = {}, expectedStatus } = {}) {
-    const requestHeaders = Object.fromEntries(
-      this.requestHeaders.map((header) => {
-        const i = header.indexOf(":");
-        return [header.slice(0, i), header.slice(i + 1).trim()];
-      }),
-    );
-    const { checkReady, beforeRequest } = this.config.getConfig();
+    // Snapshot before awaiting. Refreshing may itself use this client.
+    const fields = new Map();
+    for (const header of this.requestHeaders) {
+      const i = header.indexOf(":");
+      const key = header.slice(0, i).trim();
+      fields.set(key.toLowerCase(), [key, header.slice(i + 1).trim()]);
+    }
+    const requestHeaders = Object.fromEntries(fields.values());
+    const { checkReady, beforeRequest, client_id } = this.config.getConfig();
+    const base = this.config.getUrl();
+    if (url.startsWith(base))
+      await waitForCapacity(client_id, url.slice(base.length).split("?")[0]);
+    let token;
+    if (
+      requestHeaders.Authorization &&
+      this.oauth &&
+      url.startsWith(base) &&
+      url !== base + ENDPOINTS.TOKEN
+    ) {
+      token = await this.oauth.getAccessToken();
+      requestHeaders.Authorization = "Bearer " + token;
+    }
     if (checkReady) await checkReady();
     beforeRequest?.();
     const signal = AbortSignal.timeout(this.timeout);
@@ -39,6 +56,7 @@ class HttpClient {
         redirect: "error",
         signal,
       });
+      if (token && response.status === 401) this.oauth.invalidate(token);
       if (method !== "HEAD" && response.status !== 204)
         payload = await response.json();
     } catch (error) {
@@ -52,14 +70,21 @@ class HttpClient {
         providerCode: "invalid_response",
       });
     }
-    if (!response.ok || (expectedStatus && response.status !== expectedStatus))
+    if (
+      !response.ok ||
+      (expectedStatus && response.status !== expectedStatus)
+    ) {
+      const providerCode = String(
+        payload?.meta?.code ?? payload?.code ?? payload?.data?.code ?? "",
+      ).slice(0, 64);
       throw Object.assign(new AiraloException("Airalo rejected the request"), {
         statusCode: response.status,
-        providerCode: String(payload?.meta?.code || payload?.code || "").slice(
-          0,
-          64,
-        ),
+        providerCode,
+        ...(response.status === 422 && providerCode === "83"
+          ? { requiresOrderLookup: true }
+          : {}),
       });
+    }
     return payload;
   }
 

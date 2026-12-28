@@ -71,6 +71,8 @@ class PackagesService {
         .get(url, { page: number });
       if (
         !Array.isArray(result?.data) ||
+        (result.meta?.current_page != null &&
+          Number(result.meta.current_page) !== number) ||
         (number > 1 && !page && !result.data.length)
       )
         throw new AiraloException("Invalid package page");
@@ -114,6 +116,12 @@ class PackagesService {
   }
 
   async getPackages(params = {}) {
+    for (const value of [params.page, params.limit]) {
+      if (value != null && (!Number.isSafeInteger(value) || value < 1))
+        throw new AiraloException(
+          "Expected positive integer pagination options",
+        );
+    }
     const url = this.buildUrl(params);
 
     try {
@@ -129,7 +137,15 @@ class PackagesService {
               .setHeaders([`Authorization: Bearer ${this.accessToken}`])
               .get(pageUrl);
 
-            if (!response?.data || response.data.length === 0) {
+            const last = Number(response?.meta?.last_page ?? currentPage);
+            if (
+              !Array.isArray(response?.data) ||
+              !Number.isSafeInteger(last) ||
+              last < 1 ||
+              (!response.data.length && currentPage > (params.page ?? 1))
+            )
+              throw new AiraloException("Invalid package page");
+            if (response.data.length === 0) {
               break;
             }
 
@@ -144,7 +160,7 @@ class PackagesService {
               break;
             }
 
-            if (response.meta?.last_page === currentPage) {
+            if (currentPage >= last) {
               break;
             }
 
@@ -158,6 +174,7 @@ class PackagesService {
 
       return result?.data?.length ? result : null;
     } catch (error) {
+      if (error.statusCode || error.code) throw error;
       throw new AiraloException(`Failed to fetch packages: ${error.message}`);
     }
   }
@@ -205,11 +222,12 @@ class PackagesService {
     for (const each of data.data) {
       for (const operator of each.operators) {
         for (const pkg of operator.packages) {
-          const countries = operator.countries.map(
-            (country) => country.country_code,
-          );
+          const countries = (
+            operator.countries ?? (each.country_code ? [each] : [])
+          ).map((country) => country.country_code);
 
           flattened.data.push({
+            ...pkg,
             package_id: pkg.id,
             slug: each.slug,
             type: pkg.type,

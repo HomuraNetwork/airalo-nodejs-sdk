@@ -1,72 +1,74 @@
-const Cached = require("../helpers/Cached");
-const Crypt = require("../helpers/Crypt");
+const { createHash } = require("node:crypto");
 const AiraloException = require("../exceptions/AiraloException");
 const API_CONSTANTS = require("../constants/ApiConstants");
+const {
+  TOKEN_TTL_SECONDS,
+  TOKEN_REFRESH_SECONDS,
+} = require("../constants/SdkConstants");
+
+const sessions = new Map();
 
 class OAuthService {
-  static RETRY_LIMIT = 2;
-  static CACHE_NAME = "airalo_access_token";
-
   constructor(config, httpClient, signature) {
     this.config = config;
     this.httpClient = httpClient;
     this.signature = signature;
     this.payload = {
-      ...this.config.getCredentials(),
+      ...config.getCredentials(),
       grant_type: "client_credentials",
     };
+    this.key = createHash("sha256")
+      .update(JSON.stringify([config.getUrl(), this.payload]))
+      .digest("hex");
   }
 
   async getAccessToken() {
-    let retryCount = 0;
-    const cacheKey = `${OAuthService.CACHE_NAME}_${this.config.getCredentials(true)}`;
+    const session = sessions.get(this.key);
+    if (session?.pending) return (await session.pending).token;
+    if (session?.expiresAt > Date.now()) return session.token;
 
-    while (retryCount < OAuthService.RETRY_LIMIT) {
-      try {
-        const token = await Cached.get(async () => {
-          const response = await this.httpClient
-            .setHeaders([
-              `airalo-signature: ${this.signature.getSignature(this.payload)}`,
-            ])
-            .post(
-              `${this.config.getUrl()}${API_CONSTANTS.ENDPOINTS.TOKEN}`,
-              this.payload,
-            );
-
-          if (!response?.data?.access_token) {
-            throw new AiraloException("Access token not found in response");
-          }
-
-          return Crypt.encrypt(
-            response.data.access_token,
-            this.getEncryptionKey(),
-          );
-        }, cacheKey);
-
-        // Decrypt and return the token outside of the promise executor
-        const decryptedToken = Crypt.decrypt(token, this.getEncryptionKey());
-        return decryptedToken;
-      } catch (error) {
-        if (this.config.data?.beforeRequest || this.config.data?.checkReady)
-          throw error;
-        retryCount++;
-        if (retryCount >= OAuthService.RETRY_LIMIT) {
-          throw new AiraloException(
-            `Failed to get access token: ${error.message}`,
-          );
-        }
-        // Use a regular promise for delay
-        await new Promise((resolve) => {
-          setTimeout(resolve, 500);
-        });
-      }
+    const pending = this.authenticate();
+    sessions.set(this.key, { pending });
+    try {
+      const entry = await pending;
+      sessions.set(this.key, entry);
+      const { key } = this;
+      const timer = setTimeout(
+        () => {
+          if (sessions.get(key) === entry) sessions.delete(key);
+        },
+        Math.max(0, entry.expiresAt - Date.now()),
+      );
+      timer.unref();
+      return entry.token;
+    } catch (error) {
+      sessions.delete(this.key);
+      throw error;
     }
-
-    throw new AiraloException("Failed to get access token after all retries");
   }
 
-  getEncryptionKey() {
-    return this.config.getCredentials(true);
+  invalidate(token) {
+    if (sessions.get(this.key)?.token === token) sessions.delete(this.key);
+  }
+
+  async authenticate() {
+    const response = await this.httpClient
+      .setHeaders([
+        `airalo-signature: ${this.signature.getSignature(this.payload)}`,
+      ])
+      .post(this.config.getUrl() + API_CONSTANTS.ENDPOINTS.TOKEN, this.payload);
+    const { access_token: token, expires_in: seconds = TOKEN_TTL_SECONDS } =
+      response?.data ?? {};
+    if (typeof token !== "string" || !token.trim())
+      throw new AiraloException("Access token not found in response");
+    const ttl = Math.min(Number(seconds), TOKEN_TTL_SECONDS);
+    if (!Number.isFinite(ttl) || ttl <= 0)
+      throw new AiraloException("Invalid access token expiry");
+    return {
+      token,
+      expiresAt:
+        Date.now() + (ttl - Math.min(TOKEN_REFRESH_SECONDS, ttl / 10)) * 1000,
+    };
   }
 }
 
